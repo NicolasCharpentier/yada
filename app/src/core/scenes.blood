@@ -1,0 +1,411 @@
+/// Scenarios: dated gestures, replayed on the real state machine, without microphone or model. They serve
+/// the captures (simulated time) and the demo (real time).
+namespace yada.scenes
+
+@derive(Eq, Show)
+pub enum Gesture {
+    Toggle
+    Cancel
+    Engine { e: yada.contracts.EngineEvt }
+    /// Next dictation without a text field.
+    NoField
+    /// Models not loaded yet.
+    Cold
+    MicRefused
+    /// Between two demo scenes: everything is granted, loaded, with a field.
+    PutBack
+    Key { k: ui.KeyIn, m: ui.Mods }
+    TypeText { s: str }
+    Compose { s: str }
+    Permissions { mic: yada.contracts.Permission, accessibility: bool }
+    PermissionsChanged { mic: yada.contracts.Permission, accessibility: bool }
+}
+
+@derive(Eq, Show)
+pub struct Step { pub a: f64, pub g: Gesture }
+
+@derive(Eq, Show)
+pub struct Scene {
+    pub name: str
+    pub step: Vec<Step>
+    /// Time shown by default, and useful duration (for films).
+    pub a: f64
+    pub duration: f64
+}
+
+const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
+
+pub fn names() -> Vec<str> {
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-granted"]
+}
+
+/// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
+/// `--continuity`) and can be captured by name, but are not part of "all".
+pub fn proofs() -> Vec<str> {
+    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "demo"]
+}
+
+/// The scenes of a comma-separated list, where "all" and "proofs" stand for their lists.
+pub fn choose(listing: str) -> Vec<str> {
+    let o: Vec<str> = []
+    for n in listing.split(",") {
+        if n == "all" { for x in names() { o.push(x.clone()) } } else if n == "proofs" { for x in proofs() { o.push(x.clone()) } } else { o.push(n.clone()) }
+    }
+    o
+}
+
+/// What `--demo` plays, in order.
+pub const DEMO: [str; 5] = ["sending", "copied", "loading", "cancellation", "permissions-granted"]
+
+/// A sentence said in one go then finalized; returns the time editing starts.
+priv fn short(mut v: Vec<Step>) -> f64 {
+    step(mut v, 0.0, .Toggle)
+    voice(mut v, 0.2, 2.0)
+    step(mut v, 0.34, .Engine { e: .Speech })
+    said(mut v, 0.8, "", "relance le benchmarque")
+    said(mut v, 1.4, "Relance", "le benchmarque et vérifie les résultats du dernier essai")
+    step(mut v, 2.0, .Engine { e: .Finalizing { word: .Some(.Stop) } })
+    step(mut v, 2.3, .Engine { e: .Stopped { text: SHORT.clone(), duration_s: 2.0 } })
+    2.3
+}
+
+const SHORT: str = "Relance le benchmark et vérifie les résultats du dernier essai."
+
+priv fn key(mut v: Vec<Step>, a: f64, k: ui.KeyIn) { step(mut v, a, .Key { k: k, m: ui.Mods {} }) }
+
+priv fn proof(name: str, mut v: Vec<Step>) -> f64 {
+    if name == "corrections" {
+        // The preview changes its mind: word replaced, added, removed, twice within 80 ms, line wrap.
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.2, 4.0)
+        said(mut v, 0.8, "", "relance le banc")
+        said(mut v, 1.3, "", "relance le benchmarque")
+        said(mut v, 1.38, "", "relance le bench marque et vérifie")
+        said(mut v, 1.7, "", "relance tout le benchmark et vérifie les")
+        said(mut v, 2.2, "", "relance le benchmark")
+        said(mut v, 2.6, "", "relance immédiatement le benchmark et vérifie les résultats")
+        said(mut v, 3.1, "", "relance le benchmark et vérifie les résultats du test")
+        said(mut v, 3.6, "Relance le", "benchmark et vérifiez le résultat du test")
+        return 4.4
+    }
+    if name == "settled-correction" {
+        // The final text corrects a word already validated, while others are being validated.
+        step(mut v, 0.0, .Toggle)
+        said(mut v, 0.8, "", "relance le benchmarque et vérifie les résultats du")
+        said(mut v, 1.4, "Relance le benchmarque et", "vérifie les résultats du test")
+        said(mut v, 1.55, "Relance les benchmarks et", "vérifie les résultats du test")
+        said(mut v, 2.2, "Relance le benchmark et vérifie les résultats", "du test")
+        return 3.2
+    }
+    if name == "loading-speech" {
+        step(mut v, 0.0, .Cold)
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.2, 3.0)
+        step(mut v, 1.4, .Engine { e: .Models { state: .Ready, detail: "" } })
+        said(mut v, 1.6, "", "relance le benchmark")
+        return 2.8
+    }
+    if name == "error-resume" {
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.2, 4.0)
+        said(mut v, 0.8, "Relance le", "benchmark et vérifie")
+        step(mut v, 1.6, .Engine { e: .Error { message: "Modèle final : mémoire insuffisante pour transcrire ce passage." } })
+        said(mut v, 1.8, "Relance le", "benchmark et vérifie les résultats")
+        step(mut v, 2.6, .Engine { e: .Error { message: "Micro débranché" } })
+        step(mut v, 3.2, .Engine { e: .Error { message: "Modèle final : mémoire insuffisante pour transcrire ce passage." } })
+        said(mut v, 4.0, "Relance le benchmark", "et vérifie les résultats du test")
+        return 5.0
+    }
+    if name == "loading-cancellation" {
+        step(mut v, 0.0, .Cold)
+        step(mut v, 0.0, .Toggle)
+        step(mut v, 1.0, .Cancel)
+        return 1.6
+    }
+    if name == "listening-cancellation" {
+        // Nothing has been said yet: the idle object withdraws as is.
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.2, 1.4)
+        step(mut v, 1.2, .Cancel)
+        return 1.7
+    }
+    if name == "early-cancellation" {
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.1, 0.9)
+        step(mut v, 0.24, .Engine { e: .Speech })
+        said(mut v, 0.7, "", "relance le benchmark")
+        step(mut v, 0.82, .Cancel)
+        return 1.4
+    }
+    if name == "finalizing-cancellation" {
+        let _ = short(mut v)
+        v.truncate(v.len() - 1)
+        step(mut v, 2.2, .Cancel)
+        return 2.8
+    }
+    if name == "quick-resume" {
+        let a = short(mut v)
+        step(mut v, a + 0.18, .Toggle)
+        step(mut v, a + 0.34, .Engine { e: .Finalizing { word: .Some(.Stop) } })
+        step(mut v, a + 0.46, .Engine { e: .Stopped { text: SHORT.clone(), duration_s: 2.0 } })
+        step(mut v, a + 1.6, .Toggle)
+        said(mut v, a + 1.75, SHORT, "puis préviens")
+        step(mut v, a + 2.4, .Cancel)
+        return a + 3.0
+    }
+    if name == "quick-send" {
+        let a = short(mut v)
+        key(mut v, a + 0.2, .Enter)
+        return a + 1.2
+    }
+    if name == "quick-validate" {
+        // "valide" said in one breath, fast engine: everything follows on before the gestures end.
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.1, 0.9)
+        said(mut v, 0.7, "", "relance le benchmarque")
+        step(mut v, 0.86, .Engine { e: .Finalizing { word: .Some(.Validated) } })
+        step(mut v, 0.96, .Engine { e: .Validated { text: "Relance le benchmark.", duration_s: 1.0 } })
+        return 2.0
+    }
+    if name == "newline" {
+        // A word in the middle grows then shrinks: what follows wraps to the next line and comes back.
+        step(mut v, 0.0, .Toggle)
+        said(mut v, 0.8, "", "relance le banc et vérifie les résultats du test de la semaine")
+        said(mut v, 1.6, "", "relance les bancs d'essai et vérifie les résultats du test de la semaine")
+        said(mut v, 2.4, "", "relance le banc et vérifie les résultats du test de la semaine")
+        return 3.2
+    }
+    if name == "editing-lines" {
+        // The editor height changes, then a resume from a text with newlines.
+        let a = short(mut v)
+        for i in 0..4 { step(mut v, a + 1.0 + i.to_f64() * 0.12, .TypeText { s: "\nligne $i" }) }
+        for i in 0..6 { key(mut v, a + 2.2 + i.to_f64() * 0.08, .Up) }
+        step(mut v, a + 3.4, .Toggle)
+        return a + 4.4
+    }
+    if name == "permissions-keyboard" {
+        step(mut v, 0.0, .Permissions { mic: .NotRequested, accessibility: false })
+        key(mut v, 0.8, .Tab)
+        key(mut v, 0.9, .Tab)
+        key(mut v, 1.4, .Tab)
+        key(mut v, 1.9, .Escape)
+        return 2.5
+    }
+    0.0
+}
+
+/// The whole demo in one go, with the same waits as `demo.blood`.
+priv fn demonstration(mut v: Vec<Step>) -> f64 {
+    let t: f64 = 0.0
+    for name in DEMO {
+        if scene(name) is .Some(sc) {
+            step(mut v, t, .PutBack)
+            for p in sc.step { step(mut v, t + 0.5 + p.a, p.g.clone()) }
+            t += 0.5 + sc.duration + 0.5
+            if name == "permissions-granted" { key(mut v, t, .Escape) } else { step(mut v, t, .Cancel) }
+        }
+    }
+    t + 0.6
+}
+
+priv fn step(mut v: Vec<Step>, a: f64, move g: Gesture) { v.push(Step { a: a, g: move g }) }
+
+priv fn said(mut v: Vec<Step>, a: f64, stable: str, tentative: str) {
+    step(mut v, a, .Engine { e: .Transcription { stable: stable.clone(), tentative: tentative.clone() } })
+}
+
+/// Simulated voice: syllables and silences, every 30 ms.
+priv fn voice(mut v: Vec<Step>, from: f64, a: f64) {
+    let n = ((a - from) / 0.03).to_u64()
+    for i in 0..n {
+        let t = from + i.to_f64() * 0.03
+        let s = std.f64.sin(t * 9.0) * 0.5 + std.f64.sin(t * 23.0) * 0.25 + 0.45
+        let sentence = if std.f64.sin(t * 1.3) > -0.7 { 1.0 } else { 0.1 }
+        step(mut v, t, .Engine { e: .Level { v: std.f32.max((s * sentence).to_f32(), 0.03) } })
+    }
+}
+
+/// A full dictation: previews word by word, validation in two steps ("benchmarque" becomes "benchmark").
+/// Returns the time it ends.
+priv fn dictation(mut v: Vec<Step>, start: f64) -> f64 {
+    step(mut v, start, .Toggle)
+    let raw = std.text.split_whitespace("ajoute un test pour le cas où le fichier est vide puis relance le benchmarque et vérifie les résultats")
+    let net = std.text.split_whitespace(SENTENCE)
+    let t = start + 0.9
+    for i in 1..raw.len() + 1 {
+        let valid: u64 = if i >= 14 { 11 } else { 0 }
+        said(mut v, t, std.text.join(net.slice(0, valid), " "), std.text.join(raw.slice(valid, i), " "))
+        t += 0.16
+    }
+    voice(mut v, start + 0.3, t)
+    step(mut v, start + 0.44, .Engine { e: .Speech })
+    t
+}
+
+pub fn scene(name: str) -> Option<Scene> {
+    let v: Vec<Step> = []
+    let a: f64 = 0.0
+    let duration: f64 = 0.0
+    if name == "listening" {
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.2, 3.0)
+        a = 1.2
+        duration = 2.0
+    } else if name == "loading" {
+        step(mut v, 0.0, .Cold)
+        step(mut v, 0.0, .Toggle)
+        voice(mut v, 0.2, 3.0)
+        a = 1.5
+        duration = 2.0
+    } else if name == "dictation" {
+        duration = dictation(mut v, 0.0)
+        a = 3.1
+    } else if name == "long-dictation" {
+        step(mut v, 0.0, .Toggle)
+        said(mut v, 0.8, "", "bon alors première chose il faut que je pense à")
+        said(mut v, 1.6, "Bon, alors première chose, il faut que je pense à rappeler le garage avant midi,", "et ensuite je dois")
+        said(mut v, 2.4, "Bon, alors première chose, il faut que je pense à rappeler le garage avant midi,", "et ensuite je dois finir la présentation de lundi avec les chiffres du")
+        voice(mut v, 0.3, 4.0)
+        a = 3.4
+        duration = 4.0
+    } else if name == "finalizing" {
+        let t = dictation(mut v, 0.0)
+        step(mut v, t + 0.2, .Engine { e: .Finalizing { word: .Some(.Stop) } })
+        a = t + 0.55
+        duration = t + 1.2
+    } else if name == "editing" || name == "editing-selection" || name == "sending" || name == "copied" {
+        if name == "copied" { step(mut v, 0.0, .NoField) }
+        let t = dictation(mut v, 0.0)
+        step(mut v, t + 0.2, .Engine { e: .Finalizing { word: .Some(.Stop) } })
+        step(mut v, t + 0.7, .Engine { e: .Stopped { text: SENTENCE.clone(), duration_s: 4.0 } })
+        a = t + 2.6
+        duration = t + 3.0
+        if name == "editing-selection" { for i in 0..3 { step(mut v, t + 1.5 + i.to_f64() * 0.1, .Key { k: .Left, m: ui.Mods { shift: true, opt: true } }) } }
+        if name == "sending" || name == "copied" {
+            step(mut v, t + 2.2, .Key { k: .Enter, m: ui.Mods {} })
+            a = t + if name == "copied" { 2.65 } else { 2.5 }
+            duration = t + 3.6
+        }
+    } else if name == "long-editing" {
+        step(mut v, 0.0, .Toggle)
+        let long = "$SENTENCE\n$SENTENCE $SENTENCE $SENTENCE"
+        step(mut v, 0.8, .Engine { e: .Stopped { text: long, duration_s: 20.0 } })
+        a = 2.4
+        duration = 3.0
+    } else if name == "resume" {
+        let t = dictation(mut v, 0.0)
+        step(mut v, t + 0.2, .Engine { e: .Finalizing { word: .Some(.Stop) } })
+        step(mut v, t + 0.7, .Engine { e: .Stopped { text: SENTENCE.clone(), duration_s: 4.0 } })
+        step(mut v, t + 2.2, .Toggle)
+        said(mut v, t + 2.9, SENTENCE, "préviens")
+        said(mut v, t + 3.1, SENTENCE, "préviens aussi l'équipe")
+        voice(mut v, t + 2.4, t + 4.0)
+        a = t + 3.5
+        duration = t + 4.0
+    } else if name == "direct-send" {
+        let t = dictation(mut v, 0.0)
+        step(mut v, t + 0.2, .Engine { e: .Finalizing { word: .Some(.Validated) } })
+        step(mut v, t + 0.35, .Engine { e: .Validated { text: SENTENCE.clone(), duration_s: 4.0 } })
+        a = t + 0.65
+        duration = t + 1.4
+    } else if name == "cancellation" {
+        let t = dictation(mut v, 0.0)
+        step(mut v, t, .Cancel)
+        a = t + 0.08
+        duration = t + 0.5
+    } else if name == "error" {
+        step(mut v, 0.0, .MicRefused)
+        step(mut v, 0.0, .Toggle)
+        a = 1.5
+        duration = 2.0
+    } else if name == "long-error" {
+        let t = dictation(mut v, 0.0)
+        step(mut v, t, .Engine { e: .Error { message: "Modèle final : mémoire insuffisante pour transcrire ce passage. L'aperçu est gardé, tu peux continuer à parler ou arrêter." } })
+        a = t + 1.0
+        duration = t + 1.5
+    } else if name == "permissions-denied" {
+        step(mut v, 0.0, .Permissions { mic: .Refused, accessibility: true })
+        a = 1.0
+        duration = 1.5
+    } else if name == "permissions" {
+        step(mut v, 0.0, .Permissions { mic: .NotRequested, accessibility: false })
+        a = 1.0
+        duration = 1.5
+    } else if name == "permissions-granted" {
+        step(mut v, 0.0, .Permissions { mic: .NotRequested, accessibility: false })
+        step(mut v, 1.0, .PermissionsChanged { mic: .Granted, accessibility: false })
+        step(mut v, 2.0, .PermissionsChanged { mic: .Granted, accessibility: true })
+        a = 3.0
+        duration = 3.5
+    } else if name == "demo" {
+        duration = demonstration(mut v)
+        a = duration * 0.5
+    } else if proofs().contains(name) {
+        duration = proof(name, mut v)
+        a = duration * 0.5
+    } else {
+        return .None
+    }
+    v.sort_by { (x: Step, y: Step) -> Ordering => if x.a < y.a { .Less } else if x.a > y.a { .Greater } else { .Equal } }
+    .Some(Scene { name: name.clone(), step: move v, a: a, duration: duration })
+}
+
+/// Session ready for a scene: microphone granted, models ready, a field under the backdrop page.
+pub fn session(l: f32, h: f32, night: bool) -> yada.session.Session {
+    let s = yada.session.Session.new()
+    s.mic = .Granted
+    s.accessibility = true
+    s.models = .Ready
+    s.state.l = l
+    s.state.h = h
+    s.state.target = .Some(target(l, h))
+    s.state.dark = if night { 1.0 } else { 0.0 }
+    s
+}
+
+pub fn target(l: f32, h: f32) -> yada.contracts.Target { yada.contracts.Target { x: l * 0.3, y: h * 0.34 } }
+
+/// Plays a gesture at time `t`.
+pub fn play(mut s: yada.session.Session, g: Gesture, r: yada.session.Setting, t: f64) needs { yada.canvas.Native } {
+    match g {
+        .Toggle => s.toggle(t)
+        .Cancel => s.cancel(t)
+        .Engine { e } => s.engine(yada.contracts.Reply { dictation: s.dictation, e: e.clone() }, t)
+        .NoField => { s.state.target = .None }
+        .Cold => { s.models = .Loading }
+        .MicRefused => { s.mic = .Refused }
+        .PutBack => {
+            s.mic = .Granted
+            s.accessibility = true
+            s.models = .Ready
+            s.state.target = .Some(target(s.state.l, s.state.h))
+        }
+        .Key { k, m } => s.key(k, m, r, t)
+        .TypeText { s: text } => s.type_text(text, t)
+        .Compose { s: text } => s.compose(text, t)
+        .Permissions { mic, accessibility } => {
+            s.mic = mic
+            s.accessibility = accessibility
+            s.show_permissions(t)
+        }
+        .PermissionsChanged { mic, accessibility } => s.permissions(mic, accessibility, t)
+    }
+}
+
+/// Replays a scene up to `end`, in steps of 1/120 s, as on screen.
+pub fn replay(sc: Scene, th: yada.themes.Theme, l: f32, h: f32, night: bool, end: f64) -> yada.session.Session needs { yada.canvas.Native } {
+    let s = session(l, h, night)
+    let k: u64 = 0
+    let n = std.num.max((end * 120.0).to_u64(), 1)
+    for i in 0..=n {
+        let t = if i == n { end } else { i.to_f64() / 120.0 }
+        let r = th.setting(s.state)
+        while k < sc.step.len() && sc.step[k].a <= t {
+            play(mut s, sc.step[k].g, r, t)
+            k += 1
+        }
+        s.advance(t, r)
+        let _ = s.take()
+    }
+    s
+}

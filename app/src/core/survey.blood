@@ -1,0 +1,68 @@
+/// Reads back what a theme put in the canvas, for the continuity check. Keep in sync with the opcodes of
+/// `src/canvas.blood`.
+namespace yada.canvas
+
+/// One drawing: `text` is empty for a layer or for the compositing of a group (`category` 6). `x, y`:
+/// center of a layer, or origin of a text, transform included.
+pub struct Trace {
+    pub category: u64
+    pub name: str
+    pub text: str = ""
+    pub weight: f32 = 0.0
+    pub x: f32 = 0.0
+    pub y: f32 = 0.0
+    pub l: f32 = 0.0
+    pub h: f32 = 0.0
+    pub p: Vec<f32> = []
+    /// Opacity of the group it is in.
+    pub veil: f32 = 1.0
+}
+
+pub fn Canvas.survey(t: Canvas) -> Vec<Trace> {
+    let o: Vec<Trace> = []
+    let n = t.numbers
+    let m: [f32; 6] = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+    let open: u64 = 0
+    let i: u64 = 0
+    while i < n.len() {
+        let code = n[i].to_u64()
+        let end = i + n[i + 1].to_u64()
+        if code == 7 { for k in 0..6 { m[k] = n[i + 2 + k] } }
+        if code == 2 {
+            let q = Trace { category: 2, name: t.read(i + 2), l: n[i + 6], h: n[i + 7], p: n.slice(i + 9, end) }
+            let x = n[i + 4] + q.l * 0.5
+            let y = n[i + 5] + q.h * 0.5
+            q.x = m[0] * x + m[2] * y + m[4]
+            q.y = m[1] * x + m[3] * y + m[5]
+            o.push(move q)
+        }
+        if code == 3 {
+            let x = n[i + 8]
+            let y = n[i + 9]
+            o.push(Trace { category: 3, name: t.read(i + 2), text: t.read(i + 6), weight: n[i + 11], x: m[0] * x + m[2] * y + m[4], y: m[1] * x + m[3] * y + m[5], p: n.slice(i + 14, end) })
+        }
+        if code == 5 { open = o.len() }
+        if code == 6 {
+            let q = Trace { category: 6, name: t.read(i + 2), p: n.slice(i + 4, end) }
+            // A departure shader fades the group out from 0 to 1.
+            let v = if q.name == "canvas_copy" { q.p[0] } else { 1.0 - q.p[0] }
+            for k in open..o.len() { o[k].veil = v }
+            o.push(move q)
+        }
+        i = end
+    }
+    o
+}
+
+priv fn Canvas.read(t: Canvas, i: u64) -> str {
+    let a = t.numbers[i].to_u64()
+    std.text.from_utf8_slice(t.octets.view_of()[a..a + t.numbers[i + 1].to_u64()]) catch { Malformed { .. } => "" }
+}
+
+/// Largest gap between the numbers of two frames; `.None` if they do not have the same drawings.
+pub fn Canvas.gap(a: Canvas, b: Canvas) -> Option<f32> {
+    if a.numbers.len() != b.numbers.len() { return .None }
+    let o: f32 = 0.0
+    for i in 0..a.numbers.len() { o = std.f32.max(o, std.f32.abs(a.numbers[i] - b.numbers[i])) }
+    .Some(o)
+}

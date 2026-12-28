@@ -1,0 +1,221 @@
+/// PNG captures without a window: `yada --capture …` (see README).
+namespace yada.capture
+
+pub struct Request {
+    pub themes: Vec<yada.themes.Theme>
+    pub scenes: Vec<str>
+    /// Light, dark, or both.
+    pub nights: Vec<bool>
+    /// Requested instant; `.None`: the scene's own.
+    pub a: Option<f64>
+    /// Film: number of frames starting at `a`, one every `interval` seconds.
+    pub images: u64 = 1
+    pub interval: f64 = 0.05
+    pub output: str
+    pub l: f32 = 768.0
+    pub h: f32 = 432.0
+    pub backdrop: bool = true
+}
+
+/// Returns the number of failures.
+pub fn run(d: Request) -> u64 needs { ui.WindowHost, yada.canvas.Native, yada.bridge.Thread } {
+    let failures: u64 = 0
+    let rendered: u64 = 0
+    let canvas = yada.canvas.Canvas.new(d.l, d.h)
+    for night in d.nights {
+        let category = if night { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+        let sh = ui.Window.open(d.l, d.h, "capture", category, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
+        if !sh.is_open() { return failures + 1 }
+        let host = sh.host_handle()
+        for th in d.themes {
+            for name in d.scenes {
+                let sc = yada.scenes.scene(name)
+                let .Some(scene) = sc else {
+                    yada.bridge.log("unknown state: $name")
+                    failures += 1
+                    continue
+                }
+                for i in 0..d.images {
+                    let t = (d.a ?? scene.a) + i.to_f64() * d.interval
+                    let s = yada.scenes.replay(scene, th, d.l, d.h, night, t)
+                    let view = ui.Scene.open<yada.Msg>(256, d.l, d.h)
+                    let kind = view.step_with(s.state, mut sh, ui.OutlineText { advance: 8.5 }) { e, v => th.interface(e, mut v) }
+                    paint(th, s.state, d.backdrop, mut canvas)
+                    canvas.submit(host)
+                    let _ = sh.present_offscreen(mut view, kind, false)
+                    let base = "${d.output}/${th.id()}-$name"
+                    if night { base.push("-night") }
+                    if d.images > 1 {
+                        base.push("-")
+                        std.text.push_u64_pad_start(mut base, i, 3, std.text.Char(48))
+                    }
+                    base.push(".png")
+                    if sh.screenshot(base) { rendered += 1 } else {
+                        yada.bridge.log("write failed: $base")
+                        failures += 1
+                    }
+                }
+            }
+        }
+        yada.canvas.Native.detach(host)
+        sh.close()
+    }
+    let ko = yada.canvas.Native.errors().to_u64()
+    yada.bridge.log("$rendered captures in ${d.output}, ${failures + ko} errors")
+    failures + ko
+}
+
+priv fn paint(th: yada.themes.Theme, e: yada.state.State, backdrop: bool, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    if !backdrop {
+        th.paint(e, mut t)
+        return
+    }
+    t.begin(e.l, e.h, e.globals(th.cadence()))
+    t.layer("canvas_backdrop", yada.canvas.Rect { x: 0.0, y: 0.0, l: e.l, h: e.h }, [0.0])
+    th.show(e, mut t)
+}
+
+// ---- Pixel continuity ---------------------------------------------------------------------------
+
+/// Gap between two frames that deserves a closer look (mean over a 4 × 4 point tile, out of 255), and
+/// the share of that gap which, when it happens within 1 ms, makes it a jump.
+const VISIBLE: f32 = 9.0
+/// In pixels, at two pixels per point as on screen: placed texts land on half points.
+const PAVING: u64 = 8
+
+/// The largest gap of any tile between two frames, and where.
+@derive(Copy)
+priv struct Gap { v: f32 = 0.0, x: u64 = 0, y: u64 = 0 }
+
+priv fn gap(a: Vec<u8>, b: Vec<u8>, l: u64, h: u64) -> Gap {
+    let o = Gap {}
+    let y: u64 = 0
+    while y + PAVING <= h {
+        let (from, a_) = (y * l * 4, (y + PAVING) * l * 4)
+        if a.view_of()[from..a_] == b.view_of()[from..a_] {
+            y += PAVING
+            continue
+        }
+        let x: u64 = 0
+        while x + PAVING <= l {
+            let s: [i32; 3] = [0, 0, 0]
+            for j in 0..PAVING {
+                let i = ((y + j) * l + x) * 4
+                for k in 0..PAVING * 4 {
+                    let c = k % 4
+                    if c < 3 { s[c] = s[c] + a[i + k].to_i32() - b[i + k].to_i32() }
+                }
+            }
+            for c in 0..3 {
+                let v = std.f32.abs(s[c].to_f32()) / (PAVING * PAVING).to_f32()
+                if v > o.v { o = Gap { v: v, x: x, y: y } }
+            }
+            x += PAVING
+        }
+        y += PAVING
+    }
+    o
+}
+
+/// The jumps found in the numbers the themes give the canvas (see `yada.continuity`).
+pub fn digits(d: Request) -> u64 needs { yada.canvas.Native, yada.bridge.Thread } {
+    let n: u64 = 0
+    for th in d.themes {
+        for name in d.scenes {
+            for x in yada.continuity.jumps(name, th, 60.0) {
+                yada.bridge.log("jump · $x")
+                n += 1
+            }
+        }
+    }
+    yada.bridge.log("$n jumps")
+    n
+}
+
+/// Runs each scene at 60 frames per second, without a window, and looks for jumps: where the frame
+/// changes sharply, the interval is subdivided down to 1 ms. A movement gets diluted, a jump stays
+/// whole. So it also sees jumps made by the shaders. Returns the number of jumps.
+pub fn continuity(d: Request) -> u64 needs { ui.WindowHost, yada.canvas.Native, yada.bridge.Thread } {
+    let jumps: u64 = 0
+    let canvas = yada.canvas.Canvas.new(d.l, d.h)
+    for night in d.nights {
+        let sh = ui.Window.open(d.l, d.h, "continuity", if night { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
+        if !sh.is_open() { return 1 }
+        for th in d.themes {
+            for name in d.scenes {
+                let .Some(sc) = yada.scenes.scene(name) else { continue }
+                let f = yada.film.Film.new(sc.step, th, d.l, d.h, night)
+                f.go(0.0)
+                let before = image(f, d.backdrop, mut canvas, mut sh)
+                let n = (sc.duration * 60.0).to_u64()
+                for i in 1..n {
+                    let t0 = (i - 1).to_f64() / 60.0
+                    let g = f.copied()
+                    f.go(t0 + 1.0 / 60.0)
+                    let after = image(f, d.backdrop, mut canvas, mut sh)
+                    let e = gap(before, after, d.l.to_u64() * 2, d.h.to_u64() * 2)
+                    if e.v >= VISIBLE {
+                        let (s, t) = tighten(g, t0, 1.0 / 60.0, before, d, mut canvas, mut sh)
+                        if s.v >= VISIBLE && s.v > 0.4 * e.v {
+                            jumps += 1
+                            yada.bridge.log("jump · ${th.id()} · $name · ${(t * 1000.0).to_i64()} ms · ${s.v.to_i32()} of 255 at ${s.x / 2}, ${s.y / 2} · ${g.s.state.phase}")
+                        }
+                    }
+                    before = move after
+                }
+            }
+        }
+        yada.canvas.Native.detach(sh.host_handle())
+        sh.close()
+    }
+    yada.bridge.log("$jumps jumps")
+    jumps
+}
+
+/// Subdivides by four, twice, the interval where the frame changes most.
+priv fn tighten(departure: yada.film.Film, from: f64, duration: f64, first: Vec<u8>, d: Request, mut canvas: yada.canvas.Canvas, mut sh: ui.Window) -> (Gap, f64) needs { ui.WindowHost, yada.canvas.Native } {
+    let f = departure.copied()
+    let t = from
+    let step = duration
+    let a = first.clone()
+    let worst = Gap {}
+    for _ in 0..2 {
+        step *= 0.25
+        worst = Gap {}
+        let g = f.copied()
+        let spot = t
+        let kept = f.copied()
+        let frame_at = a.clone()
+        for i in 0..4 {
+            let q = t + i.to_f64() * step
+            let before = g.copied()
+            g.go(q + step)
+            let b = image(g, d.backdrop, mut canvas, mut sh)
+            let e = gap(a, b, d.l.to_u64() * 2, d.h.to_u64() * 2)
+            if e.v > worst.v {
+                worst = e
+                spot = q
+                kept = move before
+                frame_at = a.clone()
+            }
+            a = move b
+        }
+        f = move kept
+        t = spot
+        a = move frame_at
+    }
+    (worst, t)
+}
+
+priv fn image(f: yada.film.Film, backdrop: bool, mut canvas: yada.canvas.Canvas, mut sh: ui.Window) -> Vec<u8> needs { ui.WindowHost, yada.canvas.Native } {
+    let e = f.s.state
+    let view = ui.Scene.open<yada.Msg>(256, e.l, e.h)
+    let kind = view.step_with(e, mut sh, ui.OutlineText { advance: 8.5 }) { e, v => f.th.interface(e, mut v) }
+    paint(f.th, e, backdrop, mut canvas)
+    canvas.submit(sh.host_handle())
+    let _ = sh.present_offscreen(mut view, kind, false)
+    let n = sh.pixel_size().byte_len()
+    let o: Vec<u8> = Vec.filled<u8>(n, 0)
+    let _ = sh.read_pixels(mut o.items.slice_mut(0, n))
+    o
+}

@@ -1,0 +1,88 @@
+/// Engine settings: the measured defaults, and the environment variables that override them for
+/// trials.
+namespace yada.engine.settings
+
+pub const PREVIEW: str = "nemotron-3.5-asr-streaming-0.6b-Q8_0.gguf"
+pub const FINAL: str = "cohere-transcribe-2.0-Q8_0.gguf"
+
+@derive(Eq, Show)
+pub struct Settings {
+    /// Model files. `YADA_FINAL_MODEL` (or `YADA_QWEN_MODEL`) replaces the second one: a path, or a
+    /// name in the models folder.
+    pub preview: str
+    pub final: str
+    /// `YADA_ATT_RIGHT`: Nemotron's right attention. 3 (320 ms) gives the first word earlier than 6,
+    /// and a complete preview before the end of a pause.
+    pub att_right: i32 = 3
+    /// `YADA_ATT_START`: the same, from the start of the dictation to the first pause. 0 (80 ms) shows
+    /// the first word 0.16 s earlier, for three times as much compute.
+    pub att_departure: i32 = 0
+    /// `YADA_NEMO_CPU=1`
+    pub preview_cpu: bool = false
+    /// `YADA_QWEN_THREADS`, `YADA_QWEN_N_CTX`: 0 = default.
+    pub threads: i32 = 0
+    pub n_ctx: i32 = 0
+    /// `YADA_SPEC_K`: speculative decoding drafts, for models that take a prefix.
+    pub drafts: i32 = 10
+    /// `YADA_STYLE=verbatim`: keep the "euh" hesitations.
+    pub word_by_word: bool = false
+    /// `YADA_LANG`; empty: automatic detection.
+    pub lang: str = ""
+    /// `YADA_SEGMENTATION=pause,min,max`
+    pub segmentation: yada.engine.segments.Segmentation = yada.engine.segments.Segmentation {}
+    pub inactivity_s: f64 = 300.0
+}
+
+/// Options of a final model job. `style`: 0 the model's default, 1 verbatim, 2 clean.
+@derive(Eq, Show)
+pub struct Options { pub lang: str, pub style: u32, pub draft: str, pub drafts: i32 }
+
+const VARIABLES: str = "YADA_FINAL_MODEL YADA_QWEN_MODEL YADA_ATT_RIGHT YADA_ATT_START YADA_NEMO_CPU YADA_QWEN_THREADS YADA_QWEN_N_CTX YADA_SPEC_K YADA_STYLE YADA_LANG YADA_SEGMENTATION"
+
+pub fn from_env(folder: str) -> Settings needs { yada.engine.Native } {
+    let v: Map<str, str> = Map.new<str, str>()
+    for name in std.text.split_whitespace(VARIABLES) { v.insert(name.clone(), yada.engine.env(name)) }
+    read(folder, v)
+}
+
+/// A missing or invalid value keeps the default.
+pub fn read(folder: str, v: Map<str, str>) -> Settings {
+    let chosen = v.get(if (v.get("YADA_FINAL_MODEL") ?? "").is_empty() { "YADA_QWEN_MODEL" } else { "YADA_FINAL_MODEL" }) ?? ""
+    let cpu = std.text.lower(v.get("YADA_NEMO_CPU") ?? "")
+    Settings {
+        preview: "$folder/$PREVIEW"
+        final: if chosen.is_empty() { "$folder/$FINAL" } else if chosen.contains("/") { chosen.clone() } else { "$folder/$chosen" }
+        att_right: whole(v, "YADA_ATT_RIGHT", 3)
+        att_departure: whole(v, "YADA_ATT_START", 0)
+        preview_cpu: cpu == "1" || cpu == "true" || cpu == "oui" || cpu == "yes"
+        threads: whole(v, "YADA_QWEN_THREADS", 0)
+        n_ctx: whole(v, "YADA_QWEN_N_CTX", 0)
+        drafts: whole(v, "YADA_SPEC_K", 10)
+        word_by_word: std.text.lower(v.get("YADA_STYLE") ?? "") == "verbatim"
+        lang: v.get("YADA_LANG") ?? ""
+        segmentation: yada.engine.segments.Segmentation.read(v.get("YADA_SEGMENTATION") ?? "") ?? yada.engine.segments.Segmentation {}
+    }
+}
+
+priv fn whole(v: Map<str, str>, name: str, fallback: i32) -> i32 {
+    let n = std.num.parse_i64((v.get(name) ?? "").trim()) catch { Malformed { .. } | std.Overflow { .. } => return fallback }
+    if n < 0 || n > 1000000 { fallback } else { n.to_i32() }
+}
+
+/// `owns`: what `Native.owns` returns. Cohere 2.0 takes a style, Qwen3-ASR takes a draft.
+pub fn Settings.options(r: Settings, draft: str, owns: u32) -> Options {
+    let prefix = (owns & 2) != 0 && r.drafts > 0
+    Options {
+        lang: r.lang.clone()
+        style: if (owns & 1) == 0 { 0 } else if r.word_by_word { 1 } else { 2 }
+        draft: if prefix { draft.trim() } else { "" }
+        drafts: if prefix { r.drafts } else { 0 }
+    }
+}
+
+/// The short message if a file is missing, "" otherwise.
+pub fn Settings.missed(r: Settings) -> str needs { yada.engine.Native } {
+    let a = yada.engine.Native.exists(r.preview) == 0
+    let f = yada.engine.Native.exists(r.final) == 0
+    if a && f { "Modèles introuvables" } else if a { "Modèle d'aperçu introuvable" } else if f { "Modèle final introuvable" } else { "" }
+}

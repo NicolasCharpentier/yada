@@ -1,0 +1,118 @@
+/// The real system (macOS). `yada.contracts.System` is the contract.
+namespace yada.system
+
+pub extern service Native {
+    fn menu(spec: [u8]) = "ys_menu"
+    fn menu_visible() -> u32 = "ys_menu_visible"
+    fn menu_click(id: [u8]) -> u32 = "ys_menu_click"
+    fn mic_permission() -> u32 = "ys_mic_permission"
+    fn mic_request() = "ys_mic_request"
+    fn accessibility() -> u32 = "ys_accessibility"
+    fn accessibility_request() -> u32 = "ys_accessibility_request"
+    fn settings(what: u32) = "ys_settings"
+    fn copy(s: [u8]) -> u32 = "ys_copy"
+    fn paste(s: [u8], delay_ms: u32) = "ys_paste"
+    /// Forgets which panel has had the keyboard; at the start of every dictation.
+    fn new_dictation() = "ys_new_dictation"
+    fn escape(is_active: u32) = "ys_escape"
+    fn escape_active() -> u32 = "ys_escape_active"
+    fn escape_simulate() = "ys_escape_simulate"
+    /// Trials: no window of the app will be able to reach the screen or take the keyboard.
+    fn headless() = "ys_headless"
+    fn windows_on_screen() -> u32 = "ys_windows_on_screen"
+    fn time_of_day() -> u64 = "ys_time_of_day"
+    fn local_minutes(ts: u64) -> i32 = "ys_local_minutes"
+    fn data(mut o: [u8]) -> u64 = "ys_data"
+    fn caret(mut o: [f32], mut app: [u8]) -> u64 = "ys_caret"
+}
+
+priv fn permission(n: i32) -> yada.contracts.Permission { if n == 2 { .Granted } else if n == 1 { .Refused } else { .NotRequested } }
+
+pub layer Real: yada.contracts.System needs { Native, yada.bridge.Panel, yada.bridge.Thread, std.sys.Fs } {
+    /// In memory too: if the disk refuses, the menu keeps the session's texts.
+    let recents: std.sync.Shared<std.sync.Mutex<Recents>> = recover()
+    fn event() -> Option<yada.contracts.SystemEvt> { next() }
+    fn mic() -> yada.contracts.Permission { permission(Native.mic_permission().to_i32()) }
+    fn request_mic() { if Native.mic_permission() == 1 { Native.settings(0) } else { Native.mic_request() } }
+    fn accessibility() -> bool { Native.accessibility() != 0 }
+    fn request_accessibility() { if Native.accessibility_request() == 0 { Native.settings(1) } }
+    fn locate() -> yada.contracts.Locating {
+        Native.new_dictation()
+        spot()
+    }
+    fn copy(text: str) -> bool { Native.copy(text) != 0 }
+    fn paste(text: str, delay_ms: u32) { Native.paste(text, delay_ms) }
+    fn hold(d: yada.contracts.Dictation) { store(recents, data(), d, Native.time_of_day()) }
+    fn last(i: u64) -> Option<str> {
+        let l = read(recents)
+        if i < l.dictees.len() { .Some(l.dictees[i].texte.clone()) } else { .None }
+    }
+    fn menu(m: yada.contracts.MenuState) {
+        let o: Vec<str> = []
+        for d in read(recents).dictees { o.push(caption(d.texte, Native.local_minutes(d.ts))) }
+        Native.menu(compose_menu(m, o))
+    }
+    fn shortcut(combination: str) -> str { lay(combination) }
+}
+
+priv fn recover() -> std.sync.Shared<std.sync.Mutex<Recents>> needs { Native, std.sys.Fs } { std.sync.Shared.new_mutex<Recents>(load_recents(data())) }
+
+priv fn read(m: std.sync.Shared<std.sync.Mutex<Recents>>) -> Recents { std.sync.Shared.with_mutex<Recents, Recents>(m, |mut d: Recents| { d.clone() }) }
+
+/// Both files, before any paste attempt. A disk failure only loses the record.
+priv fn store(m: std.sync.Shared<std.sync.Mutex<Recents>>, folder: str, d: yada.contracts.Dictation, ts: u64) needs { yada.bridge.Thread, std.sys.Fs } {
+    if !std.sync.Shared.with_mutex<Recents, bool>(m, |mut l: Recents| { l.add(d.corrected, ts) }) { return }
+    store_recents(folder, read(m)) catch { std.sys.IoError { .. } => yada.bridge.log("last dictations: could not write") }
+    add_history(folder, entry(d, ts)) catch { std.sys.IoError { .. } => yada.bridge.log("history: could not write") }
+}
+
+/// `~/Library/Application Support/yada`.
+priv fn data() -> str needs { Native } {
+    let o: Vec<u8> = Vec.filled<u8>(1024, 0)
+    let n = Native.data(mut o.items.slice_mut(0, 1024))
+    std.text.from_utf8_slice(o.view_of()[0..n]) catch { Malformed { .. } => "" }
+}
+
+priv fn lay(combination: str) -> str needs { yada.bridge.Panel } {
+    let e = yada.bridge.Panel.shortcut(combination)
+    if e == 0 { "" } else if e == 1 { "Raccourci illisible : $combination" } else { "Raccourci $combination déjà pris ($e)" }
+}
+
+priv fn next() -> Option<yada.contracts.SystemEvt> needs { yada.bridge.Panel, yada.bridge.Thread } {
+    let n: Vec<i32> = [0, 0]
+    let o: Vec<u8> = Vec.filled<u8>(1024, 0)
+    let category = yada.bridge.Panel.next_event(mut n.items.slice_mut(0, 2), mut o.items.slice_mut(0, 1024))
+    let text = std.text.from_utf8_slice(o.view_of()[0..n[1].to_u64()]) catch { Malformed { .. } => "" }
+    if category == 0 { return .None }
+    if category == 2 { return .Some(.Toggle) }
+    if category == 3 { return .Some(.MicResponds { p: permission(n[0]) }) }
+    if category == 4 { return .Some(.Pasted { error: if n[0] == 1 { "" } else { text } }) }
+    if from_menu(text) is .Some(e) { return .Some(e.clone()) }
+    yada.bridge.log("menu: unknown id \"$text\"")
+    next()
+}
+
+/// What a menu line asks for, from its identifier (`compose_menu`).
+priv fn from_menu(text: str) -> Option<yada.contracts.SystemEvt> {
+    if text == "toggle" { return .Some(.Toggle) }
+    if text == "cancel" { return .Some(.CancelDictation) }
+    if text == "permissions" { return .Some(.ShowPermissions) }
+    if text == "accessibility" { return .Some(.RequestAccessibility) }
+    if text == "quit" { return .Some(.Quit) }
+    if text.starts_with("theme:") { return .Some(.ChooseTheme { id: text[6..text.len()].clone() }) }
+    if text.starts_with("recent:") { return .Some(.CopyRecent { i: std.num.parse_u64(text[7..text.len()]) catch { Malformed { .. } | std.Overflow { .. } => 0 } }) }
+    .None
+}
+
+priv fn spot() -> yada.contracts.Locating needs { Native } {
+    let o: Vec<f32> = Vec.filled<f32>(5, 0.0)
+    let app: Vec<u8> = Vec.filled<u8>(256, 0)
+    let n = Native.caret(mut o.items.slice_mut(0, 5), mut app.items.slice_mut(0, 256))
+    yada.contracts.Locating {
+        x: o[0]
+        y: o[1]
+        h: o[3]
+        field: o[4] > 0.0
+        app: std.text.from_utf8_slice(app.view_of()[0..n]) catch { Malformed { .. } => "" }
+    }
+}

@@ -1,0 +1,106 @@
+/// Ready-made drawing pieces, optional: a theme may redo everything by hand.
+namespace yada.drawing
+
+/// Text of a dictation, word by word, `x, y` = top left corner of the column. Each word is revealed from
+/// left to right as it arrives; a validated word cross-fades from `regular` to `bold`; a corrected
+/// form fades out while the new one appears.
+/// The text is clipped to the panel height (`e.lines`).
+pub fn dictation(e: yada.state.State, m: yada.contracts.Layout, mut t: yada.canvas.Canvas, x: f32, y: f32, bold: yada.canvas.Ink, regular: yada.canvas.Ink) needs { yada.canvas.Native } {
+    let base = baseline(m)
+    t.clip(yada.canvas.Rect { x: x - 12.0, y: y - 5.0, l: m.column + 24.0, h: e.lines.x * m.line_spacing + 10.0 })
+    for w in e.leaving { word(e, w, m, mut t, x, y + base, bold, regular) }
+    for w in e.words { word(e, w, m, mut t, x, y + base, bold, regular) }
+    t.without_clip()
+}
+
+priv fn word(e: yada.state.State, w: yada.words.Word, m: yada.contracts.Layout, mut t: yada.canvas.Canvas, x: f32, y: f32, bold: yada.canvas.Ink, regular: yada.canvas.Ink) {
+    let rank = w.line.to_f32() - e.scrolled.x
+    let edge = yada.words.at_edge(rank, e.lines.x) * w.presence(e.t)
+    if edge <= 0.0 { return }
+    let yb = y + rank * m.line_spacing
+    let arrival = yada.curves.gentle(0.0, 0.16, (e.t - w.start).to_f32())
+    let k = if w.validated is .Some(d) { yada.curves.gentle(0.0, 0.35, (e.t - d).to_f32()) } else { 0.0 }
+    if k < 1.0 { t.text(if w.raw.is_empty() { w.text.clone() } else { w.raw.clone() }, x + w.x, yb, m.regular, yada.canvas.Ink { revealed: arrival, opacity: regular.opacity * edge * (1.0 - yada.curves.gentle(0.3, 1.0, k)), ..regular }) }
+    if k > 0.0 { t.text(w.text, x + w.x, yb, m.bold, yada.canvas.Ink { revealed: arrival, opacity: bold.opacity * edge * yada.curves.gentle(0.0, 0.7, k), ..bold }) }
+}
+
+/// Baseline within a line `line_spacing` high, on the half point: once at rest, the text is sharp.
+pub fn baseline(m: yada.contracts.Layout) -> f32 needs { yada.canvas.Native } {
+    let k = yada.canvas.metrics(m.bold)
+    std.f32.round(((m.line_spacing - k.ascending - k.falling) * 0.5 + k.ascending) * 2.0) * 0.5
+}
+
+/// The editing field: selection, text, underlined composed input, blinking cursor.
+pub fn field(e: yada.state.State, m: yada.contracts.Layout, mut t: yada.canvas.Canvas, x: f32, y: f32, ink: yada.canvas.Ink, selection: yada.canvas.Color, cursor: yada.canvas.Color) needs { yada.canvas.Native } {
+    let base = baseline(m)
+    let ed = e.editor
+    let seen = ed.displayed()
+    let (a, b) = ed.selection()
+    t.clip(yada.canvas.Rect { x: x - 12.0, y: y - 5.0, l: m.column + 24.0, h: e.lines.x * m.line_spacing + 10.0 })
+    for i in 0..ed.lines.len() {
+        let l = ed.lines[i]
+        let rank = i.to_f32() - e.scrolled.x
+        if rank <= -1.0 || rank > e.lines.x || l.end > seen.len() { continue }
+        let yl = y + rank * m.line_spacing
+        if ed.composed.is_empty() && a < b && a < l.end && b > l.start {
+            let x0 = yada.canvas.abscissa(seen[l.start..l.end].clone(), m.bold, std.num.max(a, l.start) - l.start)
+            let x1 = yada.canvas.abscissa(seen[l.start..l.end].clone(), m.bold, std.num.min(b, l.end) - l.start)
+            t.flat_rect(yada.canvas.Rect { x: x + x0 - 1.0, y: yl + 1.0, l: x1 - x0 + 2.0, h: m.line_spacing - 2.0 }, 3.0, selection, selection)
+        }
+    }
+    for w in ed.words {
+        let rank = w.line.to_f32() - e.scrolled.x
+        let o = yada.words.at_edge(rank, e.lines.x)
+        if o > 0.0 { t.text(w.text, x + w.x, y + rank * m.line_spacing + base, m.bold, yada.canvas.Ink { opacity: ink.opacity * o, ..ink }) }
+    }
+    // Cursor, at the end of the composed input if there is one.
+    let c = if ed.composed.is_empty() { ed.cursor } else { a + ed.composed.len() }
+    let i = ed.line_of(c)
+    if i < ed.lines.len() && ed.lines[i].end <= seen.len() {
+        let yl = y + (i.to_f32() - e.scrolled.x) * m.line_spacing
+        let l = ed.lines[i]
+        let xc = x + yada.canvas.abscissa(seen[l.start..l.end].clone(), m.bold, c - l.start)
+        if !ed.composed.is_empty() {
+            let d = std.num.max(a, l.start)
+            let x0 = x + yada.canvas.abscissa(seen[l.start..l.end].clone(), m.bold, d - l.start)
+            t.flat_rect(yada.canvas.Rect { x: x0, y: yl + m.line_spacing - 3.0, l: xc - x0, h: 1.0 }, 0.5, cursor, cursor)
+        }
+        let o = blinks(e)
+        if o > 0.0 && a == b { t.flat_rect(yada.canvas.Rect { x: xc - 0.75, y: yl + 2.0, l: 1.5, h: m.line_spacing - 4.0 }, 0.75, cursor.with_alpha(cursor.a * o), cursor.with_alpha(cursor.a * o)) }
+    }
+    t.without_clip()
+}
+
+/// Cursor opacity: solid after a keystroke, then a period of about one second.
+pub fn blinks(e: yada.state.State) -> f32 {
+    let s = (e.t - e.editor.key_at).to_f32()
+    if s < 0.6 { return 1.0 }
+    if std.f32.rem_euclid(s - 0.6, 1.1) < 0.55 { 0.0 } else { 1.0 }
+}
+
+/// Simple paragraph (error, explanations). Returns its height.
+pub fn paragraph(s: str, typeface: yada.canvas.Typeface, line_spacing: f32, width: f32, mut t: yada.canvas.Canvas, x: f32, y: f32, ink: yada.canvas.Ink) -> f32 needs { yada.canvas.Native } {
+    let k = yada.canvas.metrics(typeface)
+    let base = (line_spacing - k.ascending - k.falling) * 0.5 + k.ascending
+    let d = yada.canvas.cut_text(s, typeface, width)
+    for i in 0..d.len() {
+        let end = if i + 1 < d.len() { d[i + 1].to_u64() } else { s.len() }
+        t.text(s[d[i].to_u64()..end].trim(), x, y + i.to_f32() * line_spacing + base, typeface, ink)
+    }
+    d.len().to_f32() * line_spacing
+}
+
+/// Text centered on `cx`.
+pub fn center(s: str, typeface: yada.canvas.Typeface, mut t: yada.canvas.Canvas, cx: f32, y: f32, ink: yada.canvas.Ink) needs { yada.canvas.Native } {
+    t.text(s, yada.words.half(cx - yada.canvas.measure(s, typeface) * 0.5), y, typeface, ink)
+}
+
+// ---- Texts shared by the permissions screens --------------------------------------------------
+
+pub const PERM_TITLE: str = "Avant de commencer"
+pub const PERM_MIC: str = "Micro"
+pub const PERM_MIC_HELP: str = "Pour t'écouter. L'audio reste sur ce Mac."
+pub const PERM_AX: str = "Accessibilité"
+pub const PERM_AX_HELP: str = "Pour trouver ton curseur et y écrire le texte."
+pub const PERM_CLOSE: str = "Plus tard"
+pub const PERM_DONE: str = "Commencer"

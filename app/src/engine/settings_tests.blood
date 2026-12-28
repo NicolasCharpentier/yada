@@ -1,0 +1,45 @@
+/// Engine settings, final model options and mic level.
+namespace yada.engine.settings
+
+priv fn with(pairs: Vec<(str, str)>) -> Settings {
+    let v: Map<str, str> = Map.new<str, str>()
+    for p in pairs { v.insert(p.0.clone(), p.1.clone()) }
+    read("/m", v)
+}
+
+priv fn fallback() -> Settings { Settings { preview: "/m/$PREVIEW", final: "/m/$FINAL" } }
+
+test "settings: defaults and overrides" {
+    assert with([]) == fallback()
+    assert fallback().inactivity_s == yada.engine.worker.INACTIVITY_S
+    let r = with([("YADA_ATT_RIGHT", "6"), ("YADA_ATT_START", "3"), ("YADA_NEMO_CPU", "1"), ("YADA_QWEN_THREADS", "6"), ("YADA_QWEN_N_CTX", "512"), ("YADA_SPEC_K", "0"), ("YADA_STYLE", "verbatim"), ("YADA_LANG", "fr"), ("YADA_SEGMENTATION", "0.5,8,25")])
+    assert r == Settings { att_right: 6, att_departure: 3, preview_cpu: true, threads: 6, n_ctx: 512, drafts: 0, word_by_word: true, lang: "fr", segmentation: yada.engine.segments.Segmentation { pause: 0.5, min: 8.0, max: 25.0 }, ..fallback() }
+    assert with([("YADA_ATT_RIGHT", "x"), ("YADA_SPEC_K", "-3"), ("YADA_NEMO_CPU", "0"), ("YADA_SEGMENTATION", "a")]) == fallback()
+}
+
+test "settings: choice of final model" {
+    assert with([("YADA_FINAL_MODEL", "q4.gguf")]).final == "/m/q4.gguf"
+    assert with([("YADA_FINAL_MODEL", "/elsewhere/q4.gguf"), ("YADA_QWEN_MODEL", "no")]).final == "/elsewhere/q4.gguf"
+    assert with([("YADA_QWEN_MODEL", "q3.gguf")]).final == "/m/q3.gguf"
+}
+
+test "settings: final model options" {
+    // Cohere 2.0: clean text, no draft.
+    assert fallback().options("bonjour", 1) == Options { lang: "", style: 2, draft: "", drafts: 0 }
+    assert Settings { word_by_word: true, lang: "fr", ..fallback() }.options("bonjour", 1) == Options { lang: "fr", style: 1, draft: "", drafts: 0 }
+    // Qwen3-ASR: the preview as a draft.
+    assert fallback().options(" bonjour à tous ", 2) == Options { lang: "", style: 0, draft: "bonjour à tous", drafts: 10 }
+    assert fallback().options("  ", 2) == Options { lang: "", style: 0, draft: "", drafts: 10 }
+    assert Settings { drafts: 0, ..fallback() }.options("bonjour", 2).draft == ""
+}
+
+test "perceptual mic level" {
+    assert yada.engine.level([]) == 0.0
+    assert yada.engine.level(Vec.filled<f32>(640, 0.0).view_of()) == 0.0
+    assert yada.engine.level(Vec.filled<f32>(640, 0.0008).view_of()) < 0.05
+    let voice: Vec<f32> = []
+    for i in 0..640 { voice.push(0.08 * std.f32.sin(i.to_f32() * 0.0863938)) }
+    let v = yada.engine.level(voice.view_of())
+    assert v > 0.4 && v < 0.95
+    assert yada.engine.level(Vec.filled<f32>(640, 0.9).view_of()) == 1.0
+}

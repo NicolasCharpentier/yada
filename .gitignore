@@ -1,0 +1,5 @@
+app/build/
+app/.blood/
+app/captures/
+.DS_Store
+.idea/

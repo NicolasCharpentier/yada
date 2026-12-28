@@ -1,0 +1,168 @@
+/// Measures, without drawing anything, whether a frame continues the previous one. A theme is a
+/// function of time, so a real motion dilutes when two frames get closer; a jump stays whole.
+///
+/// A magnitude is judged in "thresholds": 1.5 pt for a place or a size (three pixels, what the eye
+/// sees move at once on a still object), 0.12 for an opacity or a tint (30 levels out of 255).
+/// Below that, the eye cannot tell a jump from an ordinary motion.
+namespace yada.continuity
+
+const PLACE: f32 = 1.5
+const TINT: f32 = 0.12
+/// Tolerated gap between two frame rates, in thresholds: 0.15 pt or 1% opacity, the rounding noise.
+const DRIFT: f32 = 0.1
+
+/// A gap, in thresholds, and what moved.
+pub struct Gap { pub v: f32 = 0.0, pub what: str = "" }
+
+priv fn Gap.note(mut e: Gap, v: f32, what: str) {
+    if v > e.v { e = Gap { v: v, what: what.clone() } }
+}
+
+/// Opacity of a text, from its shader's parameters.
+priv fn opacity(t: yada.canvas.Trace) -> f32 {
+    let p = t.p
+    if t.name == "gallium.engraved" { return t.veil * p[1] * p[3] }
+    if t.name == "gallium.ink" { return t.veil * p[3] }
+    t.veil * p[3] * p[24] * p[25]
+}
+
+/// What matters in a theme's body: parameter index and threshold. A new theme adds its own here.
+priv struct Magnitude { i: u64, threshold: f32 }
+
+priv fn g(i: u64, threshold: f32) -> Magnitude { Magnitude { i: i, threshold: threshold } }
+
+priv fn magnitudes(name: str) -> Vec<Magnitude> {
+    if name == "gallium.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(4, TINT), g(5, TINT), g(6, TINT), g(7, TINT), g(9, 0.15), g(13, 0.1), g(14, 0.1)] }
+    if name == "base.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(5, TINT)] }
+    []
+}
+
+/// Opacity of a small piece (a button); negative: not tracked.
+priv fn piece(t: yada.canvas.Trace) -> f32 {
+    if t.name == "canvas_flat" { return if t.l < 4.0 || t.h < 4.0 { -1.0 } else { std.f32.max(t.p[3], t.p[13]) } }
+    -1.0
+}
+
+/// Opacity of a body, from its shader; 0 if it is too small to be seen.
+priv fn material(t: yada.canvas.Trace) -> f32 {
+    let p = t.p
+    if t.name == "gallium.body" { return t.veil * p[6] * yada.curves.sat(std.f32.min(p[2], p[3]) / 12.0) }
+    if t.name == "base.body" { return t.veil * p[5] }
+    0.0
+}
+
+/// The largest gap between two frames, one way then the other.
+pub fn compare(a: Vec<yada.canvas.Trace>, b: Vec<yada.canvas.Trace>) -> Gap {
+    let e = Gap {}
+    follow(a, b, mut e)
+    follow(b, a, mut e)
+    e
+}
+
+priv fn follow(a: Vec<yada.canvas.Trace>, b: Vec<yada.canvas.Trace>, mut e: Gap) {
+    for q in a {
+        if q.category == 6 { continue }
+        if q.category == 3 {
+            let o = opacity(q)
+            if o < 0.02 { continue }
+            // The same word, where it was; otherwise it disappeared.
+            let better = o / TINT
+            for r in b {
+                if r.category != 3 || r.weight != q.weight || std.f32.abs(r.x - q.x) + std.f32.abs(r.y - q.y) > 4.0 || r.text != q.text { continue }
+                let d = std.f32.max(std.f32.abs(r.x - q.x), std.f32.abs(r.y - q.y)) / PLACE
+                better = std.f32.min(better, std.f32.max(std.f32.abs(opacity(r) - o) / TINT, d * yada.curves.sat(o * 4.0)))
+            }
+            if better > e.v { e.note(better, "\"${q.text}\" (${q.name})") }
+            continue
+        }
+        let tracked = magnitudes(q.name)
+        if !tracked.is_empty() {
+            let seen = false
+            for r in b {
+                if r.name != q.name { continue }
+                for w in tracked {
+                    let v = std.f32.abs(q.p[w.i] - r.p[w.i]) / w.threshold
+                    if v > e.v { e.note(v, "${q.name}, parameter ${w.i}: ${q.p[w.i]} and ${r.p[w.i]}") }
+                }
+                e.note(std.f32.abs(material(q) - material(r)) / TINT, "${q.name}, opacity")
+                seen = true
+                break
+            }
+            if !seen { e.note(material(q) / TINT, "${q.name}, presence") }
+            continue
+        }
+        let o = q.veil * piece(q)
+        if o > 0.02 {
+            let better = o / TINT
+            for r in b { if r.name == q.name && std.f32.abs(r.x - q.x) + std.f32.abs(r.y - q.y) < 4.0 { better = std.f32.min(better, std.f32.abs(r.veil * piece(r) - o) / TINT) } }
+            e.note(better, "${q.name} at ${q.x}, ${q.y}")
+        }
+    }
+}
+
+/// Plays a scene at `cadence` frames per second and returns its jumps, one per line.
+pub fn jumps(name: str, th: yada.themes.Theme, cadence: f64) -> Vec<str> needs { yada.canvas.Native } {
+    let o: Vec<str> = []
+    let .Some(sc) = yada.scenes.scene(name) else { return ["unknown scene: $name"] }
+    let f = yada.film.Film.new(sc.step, th, 768.0, 432.0, false)
+    let canvas = yada.canvas.Canvas.new(768.0, 432.0)
+    f.go(0.0)
+    let before = image(f, mut canvas)
+    let n = (sc.duration * cadence).to_u64()
+    for i in 1..n {
+        let t = i.to_f64() / cadence
+        let g = f.copied()
+        f.go(t)
+        let after = image(f, mut canvas)
+        let e = compare(before, after)
+        // The cursor and the selection obey the key: on the next frame, without sliding.
+        let key = f.s.state.editor.key_at > t - 1.0 / cadence && f.s.state.editor.key_at <= t && f.s.state.in_editing()
+        if e.v >= 1.0 && !(key && e.what.starts_with("canvas_flat")) {
+            // Sixteen times finer: a value that still holds 40% of the gap in under 1 ms would have
+            // covered it all in 2.5 ms, that is, at once.
+            let a = before
+            for k in 1..17 {
+                g.go(t + (k.to_f64() / 16.0 - 1.0) / cadence)
+                let b = image(g, mut canvas)
+                let s = compare(a, b)
+                if s.v >= 1.0 && s.v >= 0.4 * e.v { o.push("${th.id()} · $name · ${((t + (k.to_f64() / 16.0 - 1.0) / cadence) * 1000.0).to_i64()} ms · ${g.s.state.phase} · ${s.what} · ${s.v} thresholds") }
+                a = b
+            }
+        }
+        before = after
+    }
+    o
+}
+
+pub fn image(f: yada.film.Film, mut t: yada.canvas.Canvas) -> Vec<yada.canvas.Trace> needs { yada.canvas.Native } {
+    f.th.paint(f.s.state, mut t)
+    t.survey()
+}
+
+/// Replays a scene at 60 frames per second and at irregular intervals (8 to 50 ms), and returns what
+/// differs at the same instants: a frame depends on time only, not on earlier frames.
+pub fn drifts(name: str, th: yada.themes.Theme) -> Vec<str> needs { yada.canvas.Native } {
+    let o: Vec<str> = []
+    let .Some(sc) = yada.scenes.scene(name) else { return ["unknown scene: $name"] }
+    let a = yada.film.Film.new(sc.step, th, 768.0, 432.0, false)
+    let b = yada.film.Film.new(sc.step, th, 768.0, 432.0, false)
+    let canvas = yada.canvas.Canvas.new(768.0, 432.0)
+    let t: f64 = 0.0
+    let here: f64 = 0.0
+    let random_value: u64 = 7
+    while t < sc.duration {
+        random_value = (random_value * 1103 + 12345) % 65536
+        t += 0.008 + 0.042 * random_value.to_f64() / 65536.0
+        while here + 1.0 / 60.0 < t {
+            here += 1.0 / 60.0
+            a.go(here)
+        }
+        a.go(t)
+        b.go(t)
+        // The session closes the permissions screen by itself on the first frame after the due time.
+        if a.s.state.permissions.closed_at != b.s.state.permissions.closed_at { continue }
+        let e = compare(image(a, mut canvas), image(b, mut canvas))
+        if e.v >= DRIFT { o.push("${th.id()} · $name · ${(t * 1000.0).to_i64()} ms · ${a.s.state.phase} · ${e.what} · ${e.v} thresholds") }
+    }
+    o
+}

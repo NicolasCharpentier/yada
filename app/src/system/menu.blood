@@ -1,0 +1,55 @@
+/// Menu contents, as text for `ys_menu`: "id \t flags \t title" per line (g greyed out, c checked,
+/// > opens a submenu, < closes it, "-" separator). The "@" lines give the icon (idle, listening,
+/// processing) and the tooltip.
+namespace yada.system
+
+/// "cmd+shift+d" → "Cmd+Shift+D".
+pub fn readable(shortcut: str) -> str {
+    let o: Vec<str> = []
+    for m in shortcut.split("+") { o.push(if m.is_empty() { "" } else { "${std.text.upper(m[0..1])}${m[1..m.len()]}" }) }
+    std.text.join(o, "+")
+}
+
+/// `recents`: labels of the last dictations, most recent first.
+pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
+    let r = readable(m.shortcut)
+    let icon = if m.phase is .Listening | .Dictation { "listening" } else if m.phase is .Finalizing { "processing" } else { "idle" }
+    let o: Vec<str> = ["icon\t@\t$icon", "tooltip\t@\tYada — $r"]
+    match m.phase {
+        .Idle | .Sending | .Copied | .Cancellation => o.push("toggle\t\tDémarrer la dictée ($r)")
+        .Listening | .Dictation => o.push("toggle\t\tArrêter et éditer ($r)")
+        .Finalizing => o.push("toggle\tg\tFinalisation…")
+        .Editing => o.push("toggle\t\tReprendre la dictée ($r)")
+    }
+    if m.phase is .Listening | .Dictation | .Editing { o.push("cancel\t\tAnnuler la dictée") }
+    o.push("-")
+    if !recents.is_empty() {
+        o.push("info\tg\tDernières dictées")
+        for i in 0..recents.len() { o.push("recent:$i\t\t${recents[i]}") }
+        o.push("-")
+    }
+    if m.themes.len() > 1 {
+        o.push("themes\t>\tThème")
+        for (id, name) in m.themes { o.push("theme:$id\t${if id == m.theme { "c" } else { "" }}\t$name") }
+        o.push("end\t<\t")
+        o.push("-")
+    }
+    match m.models {
+        .Unloaded => o.push("info\tg\tModèles : déchargés (à la demande)")
+        .Loading => o.push("info\tg\tModèles : chargement…")
+        .Ready => o.push("info\tg\tModèles : prêts")
+        .Error => o.push("info\tg\tModèles : erreur${if m.models_detail.is_empty() { "" } else { " (${excerpt(m.models_detail, 64)})" }}")
+    }
+    match m.mic {
+        .Granted => o.push("info\tg\tMicro : autorisé")
+        .Refused => o.push("info\tg\tMicro : refusé (Réglages Système)")
+        .NotRequested => o.push("info\tg\tMicro : non demandé")
+    }
+    if m.accessibility { o.push("info\tg\tAccessibilité : autorisée") } else { o.push("accessibility\t\tAccessibilité : requise (cliquer pour autoriser)") }
+    if !m.error.is_empty() { o.push("info\tg\tDernière erreur : ${excerpt(m.error, 64)}") }
+    o.push("-")
+    o.push("permissions\t\tVérifier les permissions")
+    o.push("-")
+    o.push("quit\t\tQuitter Yada")
+    std.text.join(o, "\n")
+}

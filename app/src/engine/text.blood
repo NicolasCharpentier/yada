@@ -1,0 +1,136 @@
+/// The text of a dictation: what is settled, what is tentative, in the order it was said.
+///
+/// A block is what the final model reads at once (less than 30 s). Within it, the preview is cut into
+/// chunks, one per re-polishing pass. The final text of a pass replaces all the chunks up to its cut;
+/// those after it stay tentative, with no gap and no duplicate.
+namespace yada.engine.text
+
+/// Joins with a single space.
+pub fn join(a: str, b: str) -> str {
+    let x = std.text.trim_end(a)
+    let y = b.trim()
+    if x.is_empty() { return y }
+    if y.is_empty() { return x }
+    "$x $y"
+}
+
+@derive(Eq, Show)
+pub struct Chunk { pub id: u64, pub text: str }
+
+/// A closed block waiting for its final text. It keeps what was already polished, so that nothing goes
+/// back to tentative on screen.
+@derive(Eq, Show)
+pub struct Block { pub id: u64, pub polished: str, pub preview: Vec<Chunk> }
+
+@derive(Eq, Show)
+pub struct Assembly {
+    /// Text from before the resume.
+    pub prefix: str
+    /// Finished blocks, sorted by number.
+    stables: Vec<Chunk> = []
+    pending: Vec<Block> = []
+    /// Latest pass of the open block: its text, and the last preview chunk it covers.
+    polished: Option<Chunk> = .None
+    /// Chunks of the open block already cut, not yet covered by a pass.
+    cuts: Vec<Chunk> = []
+    /// Current preview, and its chunk number.
+    pub is_active: str = ""
+    pub chunk: u64 = 0
+    pub block: u64 = 0
+}
+
+/// The text of the dictation, without the prefix.
+@derive(Eq, Show)
+pub struct Shared { pub stable: str, pub tentative: str }
+
+pub fn Assembly.new(prefix: str) -> Assembly { Assembly { prefix: prefix.trim() } }
+
+/// After a first tentative text, everything is tentative.
+priv fn Shared.add(mut p: Shared, on: bool, t: str) {
+    if on && p.tentative.is_empty() { p.stable = join(p.stable, t) } else { p.tentative = join(p.tentative, t) }
+}
+
+pub fn Assembly.shared(a: Assembly) -> Shared {
+    let p = Shared { stable: "", tentative: "" }
+    for s in a.stables { p.add(true, s.text) }
+    for b in a.pending {
+        p.add(true, b.polished)
+        for m in b.preview { p.add(false, m.text) }
+    }
+    if a.polished is .Some(m) { p.add(true, m.text) }
+    for m in a.cuts { p.add(false, m.text) }
+    p.add(false, a.is_active)
+    p
+}
+
+/// All the known text of this dictation, for the end words and the returned text.
+pub fn Assembly.hypothesis(a: Assembly) -> str {
+    let p = a.shared()
+    join(p.stable, p.tentative)
+}
+
+/// All the known text of the open block: the final model's draft.
+pub fn Assembly.draft(a: Assembly) -> str {
+    let o = if a.polished is .Some(m) { m.text.clone() } else { "" }
+    for m in a.cuts { o = join(o, m.text) }
+    join(o, a.is_active)
+}
+
+/// True if the preview has text after chunk `cut` of the open block.
+pub fn Assembly.text_after(a: Assembly, cut: u64) -> bool {
+    if !a.is_active.trim().is_empty() { return true }
+    for m in a.cuts { if m.id > cut && !m.text.trim().is_empty() { return true } }
+    false
+}
+
+/// A pass is launched: the current preview is cut and stays displayed. Returns the chunk number.
+pub fn Assembly.cut_text(mut a: Assembly) -> u64 {
+    let id = a.chunk
+    a.cuts.push(Chunk { id: id, text: std.mem.take(mut a.is_active) })
+    a.chunk += 1
+    id
+}
+
+/// A pass returns. A pass older than the last one applied is ignored.
+pub fn Assembly.polish_open(mut a: Assembly, cut: u64, text: str) {
+    if a.polished is .Some(m) && cut <= m.id { return }
+    a.cuts.retain { m => m.id > cut }
+    a.polished = .Some(Chunk { id: cut, text: text.trim() })
+}
+
+/// Closes the open block; returns its number and that of the preview chunk that ends it.
+pub fn Assembly.close(mut a: Assembly) -> (u64, u64) {
+    let r = (a.block, a.cut_text())
+    let polished = if a.polished is .Some(m) { m.text.clone() } else { "" }
+    a.polished = .None
+    a.pending.push(Block { id: r.0, polished: move polished, preview: std.mem.take(mut a.cuts) })
+    a.block += 1
+    r
+}
+
+/// New preview of chunk `id`. If final text already covers it, nothing changes.
+pub fn Assembly.preview(mut a: Assembly, id: u64, text: str) {
+    if id == a.chunk {
+        a.is_active = text.clone()
+        return
+    }
+    for m in mut a.cuts { if m.id == id { m.text = text.clone() } }
+    for b in mut a.pending { for m in mut b.preview { if m.id == id { m.text = text.clone() } } }
+}
+
+/// Final text of block `id`; `.None` (failure) keeps the text already known.
+pub fn Assembly.polish(mut a: Assembly, id: u64, text: Option<str>) {
+    let kept: str = ""
+    for b in a.pending { if b.id == id {
+        kept = b.polished.clone()
+        for m in b.preview { kept = join(kept, m.text) }
+    } }
+    a.forget(id)
+    let t = (if text is .Some(x) { x.clone() } else { kept }).trim()
+    if t.is_empty() { return }
+    let place = std.slice.partition_point(a.stables.view_of()) { m => m.id < id }
+    a.stables.insert(place, Chunk { id: id, text: move t }) catch { NotFound { .. } => {} }
+}
+
+/// A block without speech is not transcribed.
+pub fn Assembly.forget(mut a: Assembly, id: u64) { a.pending.retain { b => b.id != id } }

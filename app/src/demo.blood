@@ -1,0 +1,59 @@
+/// Demonstration: the scenarios of `yada.scenes`, looping in real time, in the real window.
+namespace yada.demo
+
+pub struct Demo {
+    running: bool
+    i: u64
+    k: u64
+    start: f64
+    scene: Option<yada.scenes.Scene>
+}
+
+const ORDER: [str; 5] = ["sending", "copied", "loading", "cancellation", "permissions-granted"]
+
+pub fn Demo.new(running: bool) -> Demo { Demo { running: running, i: 0, k: 0, start: 0.0, scene: .None } }
+
+pub fn Demo.is_active(d: Demo) -> bool { d.running }
+
+/// Stops the demo and withdraws the overlay.
+pub fn Demo.stop(mut d: Demo, mut s: yada.session.Session, r: yada.session.Setting, t: f64) needs { yada.canvas.Native } {
+    d.running = false
+    d.withdraw(mut s, r, t)
+}
+
+priv fn Demo.withdraw(mut d: Demo, mut s: yada.session.Session, r: yada.session.Setting, t: f64) needs { yada.canvas.Native } {
+    if s.state.view is .Permissions { s.key(.Escape, ui.Mods {}, r, t) } else { s.cancel(t) }
+    d.scene = .None
+}
+
+pub fn Demo.advance(mut d: Demo, mut s: yada.session.Session, r: yada.session.Setting, t: f64) needs { yada.canvas.Native, yada.bridge.Thread } {
+    if !d.running { return }
+    if d.scene.is_none() {
+        d.scene = yada.scenes.scene(ORDER[d.i % 5])
+        yada.bridge.log("demo: ${ORDER[d.i % 5]}")
+        d.i += 1
+        d.k = 0
+        d.start = t + 0.5
+        s.mic = .Granted
+        s.accessibility = true
+        s.models = .Ready
+        s.state.target = .Some(yada.scenes.target(s.state.l, s.state.h))
+    }
+    let finished = false
+    if d.scene is .Some(sc) {
+        while d.k < sc.step.len() && d.start + sc.step[d.k].a <= t {
+            yada.scenes.play(mut s, sc.step[d.k].g, r, t)
+            d.k += 1
+        }
+        finished = d.k >= sc.step.len() && t > d.start + sc.duration + 0.5
+    }
+    if finished {
+        d.withdraw(mut s, r, t)
+    }
+}
+
+/// Overlay hidden, the loop sleeps: it wakes up for the next gesture.
+pub fn Demo.schedule(d: Demo) needs { yada.canvas.Native } {
+    if !d.running { return }
+    yada.canvas.Native.wakeup_at(if d.scene is .Some(sc) { d.start + if d.k < sc.step.len() { sc.step[d.k].a } else { sc.duration + 0.501 } } else { 0.0 })
+}

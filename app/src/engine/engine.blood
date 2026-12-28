@@ -1,0 +1,152 @@
+/// The dictation engine.
+///
+/// FROZEN CONTRACT: `run` runs in its own thread until `EngineCmd.Quit`, reads its orders from `cmds`
+/// and answers through `yada.bridge.send(evts, dictation, …)`. The interface never waits.
+///
+/// ```
+///  interface ─> orders ──┐            ┌─> preview (Nemotron) ─┐
+///                        ├─> worker ──┤                       ├─> worker ─> interface
+///  CoreAudio ─> mic ─────┘   (pure)   └─> final (Cohere) ─────┘
+/// ```
+namespace yada.engine
+
+pub fn run(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Sink<yada.contracts.Reply>, folder: str) needs { Native, yada.bridge.Thread, std.tasks.Tasks } {
+    let measures = std.sync.Channel.new<yada.engine.models.Measure>(1)
+    scope {
+        // The weights wait for the first dictation: memory-mapped, they open in 0.1 to 2 s, and 3 GB have
+        // no business in a 16 GB Mac while nobody is dictating.
+        let p = fork { prewarm() }
+        serve(cmds, evts, yada.engine.settings.from_env(folder), measures)
+        // Quit before the interface was ready: do not wait for it forever.
+        Native.interface_ready()
+        std.tasks.Task.join_ok(move p)
+    }
+    std.sync.Channel.release(move measures)
+}
+
+/// From cold, ggml takes 5 to 7 s to compile its shaders: do it as soon as the interface is up rather than
+/// at the first shortcut. A load requested meanwhile waits for this compilation instead of redoing it.
+/// `YADA_NO_PREWARM=1` skips it, for comparison.
+priv fn prewarm() needs { Native, yada.bridge.Thread } {
+    if !env("YADA_NO_PREWARM").is_empty() { return }
+    let t = yada.bridge.Thread.now()
+    let ok = Native.prewarm() != 0
+    yada.bridge.log("engine shaders: ${if ok { "ready" } else { "no GPU" }} in ${ms(yada.bridge.Thread.now() - t)} ms")
+}
+
+/// `run` with its settings, plus the details of the computes for the trials.
+pub fn serve(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Sink<yada.contracts.Reply>, r: yada.engine.settings.Settings, measures: std.sync.Channel<yada.engine.models.Measure>) needs { Native, yada.bridge.Thread, std.tasks.Tasks } {
+    let preview = std.sync.Channel.new<yada.engine.worker.PreviewMsg>(0)
+    let final = std.sync.Channel.new<yada.engine.worker.FinalMsg>(0)
+    let captures = std.sync.Channel.new<(u64, u64)>(0)
+    let box = std.sync.Channel.new<yada.engine.worker.Msg>(0)
+    scope {
+        let a = fork { yada.engine.models.orders(cmds, box) }
+        let b = fork { yada.engine.models.mic(captures, box) }
+        let c = fork { yada.engine.models.preview(r, preview, box) }
+        let d = fork { yada.engine.models.final(r, final, box, measures) }
+        orchestrate(evts, r, preview, final, captures, box)
+        // Closing the queues stops the threads; jobs in progress are already cancelled.
+        captures.close()
+        preview.close()
+        final.close()
+        std.tasks.Task.join_ok(move a)
+        std.tasks.Task.join_ok(move b)
+        std.tasks.Task.join_ok(move c)
+        std.tasks.Task.join_ok(move d)
+    }
+    std.sync.Channel.release(move preview)
+    std.sync.Channel.release(move final)
+    std.sync.Channel.release(move captures)
+    std.sync.Channel.release(move box)
+}
+
+priv fn orchestrate(evts: std.sync.Sink<yada.contracts.Reply>, r: yada.engine.settings.Settings, preview: std.sync.Channel<yada.engine.worker.PreviewMsg>, final: std.sync.Channel<yada.engine.worker.FinalMsg>, captures: std.sync.Channel<(u64, u64)>, box: std.sync.Channel<yada.engine.worker.Msg>) needs { Native, yada.bridge.Thread } {
+    let o = yada.engine.worker.Worker.new(r.segmentation, r.inactivity_s)
+    // Cancellation applies to the whole process: do not reuse the numbers of a previous engine.
+    o.generation = Native.mic_session()
+    let quit = false
+    let tracked = Tracked {}
+    while !quit {
+        // When idle, the thread sleeps; loaded models give it a single deadline.
+        let received: Option<yada.engine.worker.Msg> = .None
+        if o.idle(yada.bridge.Thread.now()) is .Some(s) {
+            if box.recv_timeout((s * 1000000000.0).to_u64() + 1000000) is .Ok(m) { received = .Some(m.clone()) }
+        } else { received = .Some(box.recv() catch { std.sync.ChannelClosed { .. } => .Cmd { c: .Quit } }) }
+        let t = yada.bridge.Thread.now()
+        let .Some(m) = move received else {
+            o.check_inactivity(t)
+            apply(mut o, evts, preview, final)
+            continue
+        }
+        match move m {
+            .Cmd { c: .Quit } => {
+                o.cancel(t)
+                quit = true
+            }
+            .Cmd { c: .Start { dictation, prefix, end } } => {
+                if !o.dictated() { o.end = end }
+                begin(mut o, dictation, prefix, r, captures)
+                tracked.start = t
+                tracked.awaits = true
+            }
+            other => {
+                tracked.note(other, o, t)
+                o.process(move other, t)
+            }
+        }
+        apply(mut o, evts, preview, final)
+    }
+}
+
+/// The stages of a dictation, for the log. No dictated text is written there.
+struct Tracked { start: f64 = 0.0, awaits: bool = false }
+
+priv fn Tracked.note(mut s: Tracked, m: yada.engine.worker.Msg, o: yada.engine.worker.Worker, t: f64) needs { yada.bridge.Thread } {
+    let from = ms(t - s.start)
+    match m {
+        .PreviewLoaded { error, .. } => yada.bridge.log("dictation ${o.dictation}: preview ${if error.is_empty() { "ready" } else { "failed" }} at $from ms")
+        .FinalLoaded { error, .. } => yada.bridge.log("dictation ${o.dictation}: final model ${if error.is_empty() { "ready" } else { "failed" }} at $from ms")
+        .Preview { generation, text, .. } => if s.awaits && generation == o.generation && !text.is_empty() {
+            s.awaits = false
+            yada.bridge.log("dictation ${o.dictation}: first text at $from ms")
+        }
+        _ => {}
+    }
+}
+
+/// The mic first: it records while the models load.
+priv fn begin(mut o: yada.engine.worker.Worker, dictation: u64, prefix: str, r: yada.engine.settings.Settings, captures: std.sync.Channel<(u64, u64)>) needs { Native, yada.bridge.Thread } {
+    if o.dictated() { return }
+    o.dictation = dictation
+    let missed = r.missed()
+    if !missed.is_empty() {
+        o.refuse(prefix, missed, "$missed dans ~/Library/Caches/yada/modeles")
+        return
+    }
+    let before = yada.bridge.Thread.now()
+    let s = Native.mic_start(dictation)
+    if s != 0 {
+        yada.bridge.log("mic: opening refused ($s)")
+        o.refuse(prefix, if s == -1 { "Micro non autorisé" } else { "Micro indisponible" }, "")
+        return
+    }
+    let t = yada.bridge.Thread.now()
+    yada.bridge.log("dictation $dictation: mic opened in ${ms(t - before)} ms")
+    o.start(prefix, t)
+    let _ = captures.try_send((Native.mic_session(), o.generation))
+}
+
+priv fn ms(s: f64) -> i64 { std.f64.round(s * 1000.0).to_i64() }
+
+priv fn apply(mut o: yada.engine.worker.Worker, evts: std.sync.Sink<yada.contracts.Reply>, preview: std.sync.Channel<yada.engine.worker.PreviewMsg>, final: std.sync.Channel<yada.engine.worker.FinalMsg>) needs { Native, yada.bridge.Thread } {
+    for e in move std.mem.take(mut o.effects) {
+        match move e {
+            .Say { e: x } => yada.bridge.send(evts, o.dictation, move x)
+            .Preview { m } => { let _ = preview.try_send(move m) }
+            .Final { m } => { let _ = final.try_send(move m) }
+            .Cancel { token } => Native.cancel(token)
+            .CloseMic => Native.mic_stop()
+        }
+    }
+}

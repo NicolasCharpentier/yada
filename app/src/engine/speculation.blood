@@ -1,0 +1,143 @@
+/// Re-polishing of the open block during short pauses.
+///
+/// After 0.45 s of silence (0.25 s after an end word), all the block's audio goes to the final model and
+/// the preview is cut at the same instant: this is a pass. If speech resumes, the pass continues and its
+/// text becomes stable when it returns. If the dictation stops without new speech, its text serves as the
+/// final text: zero wait. It is cancelled only by a more recent pass, the closing of the block, the
+/// cancellation of the dictation, or a real job that covers more.
+///
+/// Nothing here knows about the models: the worker supplies observations and carries out the decisions.
+namespace yada.engine.speculation
+
+pub const SILENCE_S: f64 = 0.45
+pub const END_WORD_SILENCE_S: f64 = 0.25
+/// The preview must not have moved for this long: never cut in the middle of a whispered word.
+pub const PREVIEW_STABLE_S: f64 = 0.15
+const AUDIO_MIN_S: f64 = 0.3
+
+/// What it takes to launch a real job if the pass cannot be used.
+@derive(Eq, Show)
+pub struct Job { pub pcm: Vec<f32>, pub draft: str }
+
+@derive(Eq, Show)
+pub enum State {
+    Idle
+    /// With the final model. `cut`: the preview chunk cut at that instant; `voice`: voice frames
+    /// heard until then.
+    InFlight { id: u64, cut: u64, voice: u64 }
+    /// Returned, already displayed; reusable as long as neither the voice nor the preview has moved.
+    Ready { cut: u64, voice: u64, res: Result<str, str> }
+    /// The dictation ended while it was in flight: this is the final job of block `block`.
+    Promoted { id: u64, block: u64, backup: Job }
+}
+
+/// What to do with the last block.
+@derive(Eq, Show)
+pub enum End {
+    Ready { text: str }
+    /// Wait for the pass in flight.
+    Waiting
+    Relaunch { job: Job }
+}
+
+/// What the return of a pass brings.
+@derive(Eq, Show)
+pub enum Back {
+    Nothing
+    /// To show right away; replaces the preview up to and including chunk `cut`.
+    Live { cut: u64, text: str }
+    Promoted { block: u64, res: Result<str, str>, backup: Job }
+}
+
+@derive(Eq, Show)
+pub struct Speculator {
+    /// Number of the next pass, unique across dictations.
+    next_one: u64
+    pub state: State = .Idle
+    /// Passes to cancel in the final model; the worker empties the list.
+    pub cancelled: Vec<u64> = []
+}
+
+pub fn Speculator.new(first: u64) -> Speculator { Speculator { next_one: first } }
+
+/// The preview chunk cut by the latest pass of this block.
+pub fn Speculator.cut(s: Speculator) -> Option<u64> {
+    match s.state {
+        .InFlight { cut, .. } => .Some(cut)
+        .Ready { cut, .. } => .Some(cut)
+        _ => .None
+    }
+}
+
+/// The latest pass still covers all the speech. `nothing_after`: no preview since its cut.
+priv fn Speculator.up_to_date(s: Speculator, voice: u64, nothing_after: bool) -> bool {
+    match s.state {
+        .InFlight { voice: v, .. } => v == voice && nothing_after
+        .Ready { voice: v, .. } => v == voice && nothing_after
+        _ => false
+    }
+}
+
+/// What the worker observes before deciding.
+@derive(Copy, Eq, Show)
+pub struct Pane {
+    pub speech: bool = true
+    pub duration_s: f64
+    pub silence_s: f64
+    pub end_word: bool = false
+    /// The current pause is about to close the block: a pass would be thrown away at once.
+    pub closed: bool = false
+    pub voice: u64
+    pub nothing_after: bool
+}
+
+pub fn Speculator.should_launch(s: Speculator, v: Pane) -> bool {
+    if s.state is .Promoted { .. } || s.up_to_date(v.voice, v.nothing_after) { return false }
+    v.speech && !v.closed && v.duration_s >= AUDIO_MIN_S && (v.silence_s >= SILENCE_S || (v.end_word && v.silence_s >= END_WORD_SILENCE_S))
+}
+
+/// Records the departure of a pass, which replaces the previous one; returns its number.
+pub fn Speculator.launch(mut s: Speculator, cut: u64, voice: u64) -> u64 {
+    s.invalidate()
+    let id = s.next_one
+    s.next_one += 1
+    s.state = .InFlight { id: id, cut: cut, voice: voice }
+    id
+}
+
+/// Abandons the current pass. A promoted pass is the real job: it stays.
+pub fn Speculator.invalidate(mut s: Speculator) {
+    if s.state is .InFlight { id, .. } { s.cancelled.push(id) }
+    if !(s.state is .Promoted { .. }) { s.state = .Idle }
+}
+
+/// End of dictation: the last block contains speech.
+pub fn Speculator.finish(mut s: Speculator, voice: u64, nothing_after: bool, block: u64, move job: Job) -> End {
+    if s.up_to_date(voice, nothing_after) {
+        match std.mem.replace(mut s.state, .Idle) {
+            .Ready { res: .Ok(t), .. } => return .Ready { text: t.clone() }
+            .InFlight { id, .. } => {
+                s.state = .Promoted { id: id, block: block, backup: move job }
+                return .Waiting
+            }
+            _ => {}
+        }
+    } else { s.invalidate() }
+    .Relaunch { job: move job }
+}
+
+/// The final model has returned pass `id`.
+pub fn Speculator.result(mut s: Speculator, id: u64, move res: Result<str, str>) -> Back {
+    match std.mem.replace(mut s.state, .Idle) {
+        .InFlight { id: i, cut, voice } if i == id => {
+            let r: Back = if res is .Ok(t) { .Live { cut: cut, text: t.clone() } } else { .Nothing }
+            s.state = .Ready { cut: cut, voice: voice, res: move res }
+            r
+        }
+        .Promoted { id: i, block, backup } if i == id => .Promoted { block: block, res: move res, backup: backup.clone() }
+        other => {
+            s.state = other.clone()
+            .Nothing
+        }
+    }
+}

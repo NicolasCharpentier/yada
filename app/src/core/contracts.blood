@@ -1,0 +1,243 @@
+/// Contracts between the session, the engine, the system and the themes.
+namespace yada.contracts
+
+// ---- What the overlay shows ----------------------------------------------------------------
+
+/// Where the dictation stands. The numeric values (`Phase.number`) are the ones shaders read in `g.phase`.
+@derive(Copy, Eq, Show)
+pub enum Phase {
+    /// Nothing on screen.
+    Idle
+    /// The microphone is open, no word yet.
+    Listening
+    /// Words are coming in.
+    Dictation
+    /// "stop", "valide" or the shortcut: the engine polishes the last words.
+    Finalizing
+    /// The text awaits a decision from the keyboard.
+    Editing
+    /// The text flies to the field (`State.target`).
+    Sending
+    /// No field: the text is copied to the clipboard.
+    Copied
+    /// The overlay withdraws without writing anything.
+    Cancellation
+}
+
+pub fn Phase.number(p: Phase) -> f32 {
+    match p {
+        .Idle => 0.0
+        .Listening => 1.0
+        .Dictation => 2.0
+        .Finalizing => 3.0
+        .Editing => 4.0
+        .Sending => 5.0
+        .Copied => 6.0
+        .Cancellation => 7.0
+    }
+}
+
+/// The target caret, in window points. `half_h`: half the caret height.
+@derive(Copy, Eq, Show)
+pub struct Target { pub x: f32, pub y: f32, pub half_h: f32 = 9.0 }
+
+// ---- Engine --------------------------------------------------------------------------------
+
+/// What ends a dictation without `Stop`. By default: the end words only.
+@derive(Copy, Eq, Show)
+pub struct EndRule {
+    /// "stop" and "valide" end it.
+    pub words: bool = true
+    /// Silence after some words that ends it; 0: never.
+    pub silence_s: f64 = 0.0
+    /// How long to wait for a first word; 0: no limit.
+    pub wait_s: f64 = 0.0
+}
+
+/// Orders to the engine.
+@derive(Eq, Show)
+pub enum EngineCmd {
+    /// Opens the microphone and starts. `prefix`: text already settled (resume after editing), which the
+    /// engine puts back at the head of everything it returns. `dictation`: number carried by all its
+    /// replies.
+    Start { dictation: u64, prefix: str, end: EndRule }
+    /// Shortcut pressed while dictating: finalize, then reply `Stopped`.
+    Stop
+    /// Forget everything, send no further reply for this dictation.
+    Cancel
+    /// Free the models and return (`yada.engine.run` must come back).
+    Quit
+}
+
+@derive(Copy, Eq, Show)
+pub enum ModelsState { Unloaded, Loading, Ready, Error }
+
+@derive(Copy, Eq, Show)
+pub enum EndWord { Stop, Validated }
+
+/// What the engine reports.
+@derive(Eq, Show)
+pub enum EngineEvt {
+    Models { state: ModelsState, detail: str }
+    /// Full text at this instant: `stable` will not move any more, `tentative` is the preview.
+    Transcription { stable: str, tentative: str }
+    /// Perceptual microphone level `0..1`, about every 20 to 50 ms.
+    Level { v: f32 }
+    /// The user has started speaking; once per dictation, before the first word.
+    Speech
+    /// End heard; `word` is `.None` after `Stop`.
+    Finalizing { word: Option<EndWord> }
+    /// Final text after "stop" or `Stop`: goes to editing.
+    Stopped { text: str, duration_s: f64 }
+    /// Final text after "valide": sent right away.
+    Validated { text: str, duration_s: f64 }
+    /// Message shown as is in the overlay, so short and in French.
+    Error { message: str }
+    /// Same, but the dictation is lost: nothing more will follow, except the reply to `Stop`.
+    Failure { message: str }
+}
+
+/// An event and the dictation it belongs to: the UI ignores what arrives late from a cancelled dictation
+/// (`Models` applies to all of them).
+@derive(Eq, Show)
+pub struct Reply { pub dictation: u64, pub e: EngineEvt }
+
+// ---- System --------------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+pub enum Permission { NotRequested, Refused, Granted }
+
+/// Where the user is dictating. Global coordinates: points, origin at the top left of the main screen.
+@derive(Eq, Show)
+pub struct Locating {
+    pub x: f32
+    pub y: f32
+    pub h: f32
+    /// True if `x, y` really is a text field; otherwise the text will be copied.
+    pub field: bool
+    pub app: str
+}
+
+/// Screen of the dictation, same coordinates. `bottom`: height taken by the Dock; `y_appkit`: bottom of
+/// the screen in AppKit coordinates (to place the window).
+@derive(Copy, Eq, Show)
+pub struct Screen { pub x: f32, pub y: f32, pub l: f32, pub h: f32, pub bottom: f32, pub y_appkit: f32 = 0.0 }
+
+@derive(Copy, Eq, Show)
+pub enum EndMode { Validated, Enter }
+
+/// A finished dictation, for the JSONL history and the recent dictations submenu.
+@derive(Eq, Show)
+pub struct Dictation { pub duration_s: f64, pub app: str, pub end: EndMode, pub raw: str, pub corrected: str }
+
+/// What the menu bar menu shows.
+@derive(Eq, Show)
+pub struct MenuState {
+    pub phase: Phase = .Idle
+    pub shortcut: str = ""
+    pub models: ModelsState = .Unloaded
+    pub models_detail: str = ""
+    pub mic: Permission = .NotRequested
+    pub accessibility: bool = false
+    pub error: str = ""
+    /// (id, name) of each theme, and the id of the active theme.
+    pub themes: Vec<(str, str)> = []
+    pub theme: str = ""
+}
+
+/// What the system announces to the UI loop.
+@derive(Eq, Show)
+pub enum SystemEvt {
+    /// Global shortcut, or first line of the menu.
+    Toggle
+    CancelDictation
+    MicResponds { p: Permission }
+    /// End of a paste requested by `System.paste`. Empty `error`: success.
+    Pasted { error: str }
+    ChooseTheme { id: str }
+    CopyRecent { i: u64 }
+    ShowPermissions
+    RequestAccessibility
+    Quit
+}
+
+/// The system as the core sees it. Everything is called from the main thread and returns at once;
+/// whatever takes time answers through `event`. Real: `yada.system.Real`; fake: `yada.system.Fake`.
+pub service System {
+    /// Next pending event, `.None` when there are none left.
+    fn event() -> Option<SystemEvt>
+    fn mic() -> Permission
+    /// macOS prompt; answered by `MicResponds`. Already refused: opens System Settings.
+    fn request_mic()
+    fn accessibility() -> bool
+    /// macOS prompt, and opens System Settings.
+    fn request_accessibility()
+    fn locate() -> Locating
+    /// Puts the text on the clipboard for good (no field, or from the menu).
+    fn copy(text: str) -> bool
+    /// Pastes into the frontmost app after `delay_ms`, then restores the clipboard.
+    fn paste(text: str, delay_ms: u32)
+    /// Stores the dictation in the history and among the recent ones.
+    fn hold(d: Dictation)
+    /// Text of the i-th most recent dictation (0: the latest).
+    fn last(i: u64) -> Option<str>
+    /// Updates the menu; called often, does nothing if nothing changed.
+    fn menu(m: MenuState)
+    /// Sets the global shortcut. Returns a readable error, or "" if all is well.
+    fn shortcut(combination: str) -> str
+}
+
+// ---- Themes --------------------------------------------------------------------------------
+
+/// Typography and column of a theme. The core derives from it the place of each word (`Word.line`,
+/// `Word.x`) and the editing lines; line breaks are measured with `bold`.
+@derive(Eq, Show)
+pub struct Layout {
+    /// Validated text and edited text.
+    pub bold: yada.canvas.Typeface
+    /// Tentative text.
+    pub regular: yada.canvas.Typeface
+    pub column: f32 = 292.0
+    pub line_spacing: f32 = 23.0
+    pub dictation_lines: u64 = 3
+    pub editing_lines: u64 = 8
+}
+
+/// Durations of the theme's gestures, in seconds since the start of the phase.
+@derive(Copy, Eq, Show)
+pub struct Cadence {
+    /// Sending: when the text touches the field ("valide": Cmd+V goes out then).
+    pub impact: f32 = 0.6
+    /// Sending: the panel is gone. After Enter, it is removed here and Cmd+V follows: macOS leaves it the
+    /// keyboard for as long as it is on screen, so nothing may outlast the paste.
+    pub sending: f32 = 0.66
+    pub copied: f32 = 1.0
+    pub cancellation: f32 = 0.18
+    /// The permissions screen is animated continuously (costs about 18% of a core while it is open).
+    /// Otherwise: for a second and a half after opening or an answer, then on mouse and keyboard input
+    /// and four times per second.
+    pub animated_permissions: bool = false
+}
+
+/// Rectangles that react to the mouse, in window points. Empty: `l` = 0.
+@derive(Copy, Eq, Show)
+pub struct Zones {
+    /// Everything that captures the mouse (the rest lets it through).
+    pub panel: yada.canvas.Rect = yada.canvas.Rect {}
+    /// Text column in editing: click to place the cursor.
+    pub text: yada.canvas.Rect = yada.canvas.Rect {}
+    pub cancel: yada.canvas.Rect = yada.canvas.Rect {}
+    pub validate: yada.canvas.Rect = yada.canvas.Rect {}
+}
+
+/// Permissions screen: what can be chosen there.
+@derive(Copy, Eq, Show)
+pub enum PermissionAction { Mic, Accessibility, Close }
+
+@derive(Copy, Eq, Show)
+pub struct PermissionsZones {
+    pub card: yada.canvas.Rect = yada.canvas.Rect {}
+    pub mic: yada.canvas.Rect = yada.canvas.Rect {}
+    pub accessibility: yada.canvas.Rect = yada.canvas.Rect {}
+    pub close: yada.canvas.Rect = yada.canvas.Rect {}
+}

@@ -1,0 +1,61 @@
+/// Fake engine: same contract as `yada.engine.run`, without mic or models. For each dictation it
+/// recites a sentence; `Stop` ends it.
+namespace yada.engine.fake
+
+pub fn run(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Sink<yada.contracts.Reply>) needs { yada.bridge.Thread } {
+    let ready = false
+    while true {
+        let cmd = cmds.recv() catch { std.sync.ChannelClosed { .. } => .Quit }
+        match cmd {
+            .Quit => return
+            .Start { dictation, prefix, .. } => {
+                if !ready { yada.bridge.send(evts, dictation, .Models { state: .Loading, detail: "" }) }
+                if !recite(dictation, prefix, ready, cmds, evts) { return }
+                ready = true
+            }
+            _ => {}
+        }
+    }
+}
+
+priv fn recite(dictation: u64, prefix: str, ready: bool, cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Sink<yada.contracts.Reply>) -> bool needs { yada.bridge.Thread } {
+    let words = std.text.split_whitespace("Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats.")
+    let start = yada.bridge.Thread.now()
+    let announced = ready
+    let said: u64 = 0
+    let speaks = false
+    while true {
+        let c = cmds.recv_timeout(30000000)
+        let t = yada.bridge.Thread.now() - start
+        if c is .Ok(order) {
+            match order {
+                .Quit => return false
+                .Cancel => return true
+                .Stop => {
+                    // The real engine polishes the end: a few hundred milliseconds.
+                    let _ = cmds.recv_timeout(350000000)
+                    let all = std.text.join(words.slice(0, said), " ")
+                    yada.bridge.send(evts, dictation, .Stopped { text: "$prefix $all".trim().clone(), duration_s: t })
+                    return true
+                }
+                .Start { .. } => {}
+            }
+        }
+        if !announced && t > 0.6 {
+            announced = true
+            yada.bridge.send(evts, dictation, .Models { state: .Ready, detail: "" })
+        }
+        yada.bridge.send(evts, dictation, .Level { v: (std.f64.abs(std.f64.sin(t * 9.0)) * 0.6 + 0.1).to_f32() })
+        if !speaks && t > 0.5 {
+            speaks = true
+            yada.bridge.send(evts, dictation, .Speech)
+        }
+        let n = std.num.min((std.f64.max(t - 1.0, 0.0) / 0.18).to_u64(), words.len())
+        if n != said {
+            said = n
+            let closed = if n > 8 { n - 6 } else { 0 }
+            yada.bridge.send(evts, dictation, .Transcription { stable: "$prefix ${std.text.join(words.slice(0, closed), " ")}", tentative: std.text.join(words.slice(closed, n), " ") })
+        }
+    }
+    true
+}

@@ -1,0 +1,470 @@
+/// Runs a dictation: audio, preview, blocks, passes, end words, returned text.
+///
+/// No side effects here: it receives messages and queues `Effect`s that `engine.blood` carries out. So
+/// everything can be tested without a mic or a model.
+namespace yada.engine.worker
+
+pub const INACTIVITY_S: f64 = 300.0
+/// Voice without a real silence that counts as speech: 6 frames of 20 ms. A click or a key is shorter.
+const SPEECH_FRAMES: u64 = 6
+const SPEECH_SILENCE_S: f64 = 0.2
+/// Jobs of one dictation: they are numbered from `generation * PER_DICTATION`.
+const PER_DICTATION: u64 = 1000000
+/// Dictation over and final model still not loaded after this delay: the preview's text will do.
+pub const FINAL_MAX_S: f64 = 8.0
+const PREVIEW_UNREADABLE: str = "Modèle d'aperçu illisible"
+
+/// What the worker receives. `generation` numbers the dictations, `batch` the loads.
+@derive(Eq, Show)
+pub enum Msg {
+    Cmd { c: yada.contracts.EngineCmd }
+    Audio { generation: u64, pcm: Vec<f32> }
+    MicLost { generation: u64 }
+    /// Empty `error`: loaded.
+    PreviewLoaded { batch: u64, error: str }
+    FinalLoaded { batch: u64, error: str }
+    /// `received`: samples processed since the start of the dictation.
+    Preview { generation: u64, chunk: u64, received: u64, text: str }
+    PreviewError { generation: u64, error: str }
+    BlockDone { generation: u64, block: u64, res: Result<str, str> }
+    PassDone { generation: u64, pass: u64, res: Result<str, str> }
+}
+
+/// To the preview model.
+@derive(Eq, Show)
+pub enum PreviewMsg {
+    Load { batch: u64 }
+    Unload
+    Begin { generation: u64 }
+    Audio { generation: u64, pcm: Vec<f32> }
+    /// Finish the chunk, open another and give it `rest` (the audio already received after it).
+    CutText { generation: u64, chunk: u64, rest: Vec<f32> }
+    Finish { generation: u64 }
+}
+
+/// To the final model. `token`: see `Effect.Cancel`.
+@derive(Eq, Show)
+pub enum FinalMsg {
+    Load { batch: u64 }
+    Unload
+    Block { generation: u64, block: u64, token: u64, job: yada.engine.speculation.Job }
+    Pass { generation: u64, pass: u64, job: yada.engine.speculation.Job }
+}
+
+@derive(Eq, Show)
+pub enum Effect {
+    Say { e: yada.contracts.EngineEvt }
+    Preview { m: PreviewMsg }
+    Final { m: FinalMsg }
+    /// Abandon all the final model's jobs up to and including this token.
+    Cancel { token: u64 }
+    CloseMic
+}
+
+/// A dictation; `generation` is 0 when there is none.
+@derive(Eq, Show)
+struct Dictation {
+    generation: u64
+    segmenter: yada.engine.segments.Segmenter
+    text: yada.engine.text.Assembly
+    detector: yada.engine.end_words.Detector = yada.engine.end_words.Detector {}
+    passes: yada.engine.speculation.Speculator
+    /// Samples sent to the preview, and those it has processed.
+    sent: u64 = 0
+    handled: u64 = 0
+    /// `sent` when the preview last changed.
+    changed_at: u64 = 0
+    /// `Speech` has been said; otherwise, voice frames heard before the last real silence.
+    speaks: bool = false
+    voice_before: u64 = 0
+    /// Blocks held by the final model.
+    expected: Vec<u64> = []
+    ends: bool = false
+    ends_at: f64 = 0.0
+    word: Option<yada.contracts.EndWord> = .None
+    last: Option<yada.engine.text.Shared> = .None
+}
+
+priv fn Dictation.new(generation: u64, segmentation: yada.engine.segments.Segmentation, prefix: str) -> Dictation {
+    Dictation {
+        generation: generation
+        segmenter: yada.engine.segments.Segmenter.new(segmentation)
+        text: yada.engine.text.Assembly.new(prefix)
+        passes: yada.engine.speculation.Speculator.new(generation * PER_DICTATION)
+    }
+}
+
+priv fn Dictation.active(d: Dictation) -> bool { d.generation != 0 }
+/// The dictation is still listening.
+priv fn Dictation.listening(d: Dictation) -> bool { d.active() && !d.ends }
+/// Token of the real jobs: only cancelling the dictation abandons them.
+priv fn Dictation.token(d: Dictation) -> u64 { d.generation * PER_DICTATION + PER_DICTATION - 1 }
+/// The preview has produced nothing since the cut of the latest pass.
+priv fn Dictation.nothing_after(d: Dictation) -> bool { if d.passes.cut() is .Some(c) { !d.text.text_after(c) } else { false } }
+
+/// Models loaded or being loaded.
+@derive(Copy, Eq, Show)
+struct Models { preview: bool = false, final: bool = false }
+
+@derive(Eq, Show)
+pub struct Worker {
+    segmentation: yada.engine.segments.Segmentation
+    inactivity_s: f64
+    d: Dictation
+    models: Option<Models> = .None
+    /// The final model could not load: the current dictation keeps the preview.
+    no_final: bool = false
+    /// Text from before the resume of a dictation that failed, to return at the next stop.
+    failed: Option<str> = .None
+    pub generation: u64 = 0
+    /// Number the interface gave to the latest dictation; every reply carries it.
+    pub dictation: u64 = 0
+    /// What ends the current dictation; set it before `start`.
+    pub end: yada.contracts.EndRule = yada.contracts.EndRule {}
+    batch: u64 = 0
+    last_used: f64 = 0.0
+    pub effects: Vec<Effect> = []
+}
+
+pub fn Worker.new(segmentation: yada.engine.segments.Segmentation, inactivity_s: f64) -> Worker { Worker { segmentation: segmentation, inactivity_s: inactivity_s, d: Dictation.new(0, segmentation, "") } }
+
+priv fn Worker.say(mut o: Worker, move e: yada.contracts.EngineEvt) { o.effects.push(.Say { e: move e }) }
+
+priv fn Worker.state(mut o: Worker, state: yada.contracts.ModelsState, detail: str) { o.say(.Models { state: state, detail: detail.clone() }) }
+
+pub fn Worker.dictated(o: Worker) -> bool { o.d.active() }
+
+// ---- Life of the models -------------------------------------------------------------------------
+
+/// Seconds until the next deadline: unload the models, or stop waiting for the final model.
+/// `.None` if there is none.
+pub fn Worker.idle(o: Worker, t: f64) -> Option<f64> {
+    if o.awaits_final() { return .Some(std.f64.max(o.d.ends_at + FINAL_MAX_S - t, 0.0)) }
+    if o.d.active() || o.models.is_none() { return .None }
+    .Some(std.f64.max(o.last_used + o.inactivity_s - t, 0.0))
+}
+
+priv fn Worker.let_go(mut o: Worker) {
+    if o.models.is_none() { return }
+    o.models = .None
+    o.effects.push(.Preview { m: .Unload })
+    o.effects.push(.Final { m: .Unload })
+}
+
+/// The dictation is over, and only a final model that is still loading holds it back.
+priv fn Worker.awaits_final(o: Worker) -> bool { o.d.active() && o.d.ends && !o.d.expected.is_empty() && !(o.models ?? Models {}).final }
+
+/// Call when `idle` has elapsed.
+pub fn Worker.check_inactivity(mut o: Worker, t: f64) {
+    if o.awaits_final() {
+        if t - o.d.ends_at < FINAL_MAX_S { return }
+        o.effects.push(.Cancel { token: o.d.token() })
+        o.d.passes.invalidate()
+        for b in std.mem.take(mut o.d.expected) { o.d.text.polish(b, .None) }
+        o.publish()
+        o.terminate(t)
+        return
+    }
+    if o.idle(t) is .Some(s) && s <= 0.0 {
+        o.let_go()
+        o.state(.Unloaded, "")
+    }
+}
+
+priv fn Worker.loaded(mut o: Worker, preview: bool, error: str, t: f64) {
+    if o.models is .None { return }
+    let m = o.models ?? Models {}
+    if error.is_empty() {
+        if preview { m.preview = true } else { m.final = true }
+        o.models = .Some(m)
+        if m.preview && m.final { o.state(.Ready, "") } else if preview { o.state(.Loading, yada.session.PREVIEW_READY) }
+        return
+    }
+    // Restarted at the next `Start`. Without a preview, no dictation; without final text, it continues.
+    o.state(.Error, error)
+    if preview {
+        o.let_go()
+        if o.d.active() {
+            let prefix = o.d.text.prefix.clone()
+            let ends = o.d.ends
+            o.cancel(t)
+            if ends {
+                // The stop has already been requested: the interface is waiting for this text.
+                o.say(.Error { message: PREVIEW_UNREADABLE })
+                o.say(.Stopped { text: move prefix, duration_s: 0.0 })
+                return
+            }
+            o.failed = .Some(move prefix)
+        }
+        o.say(.Failure { message: PREVIEW_UNREADABLE })
+        return
+    }
+    o.say(.Error { message: "Modèle final illisible : aperçu seul" })
+    if !o.d.active() {
+        o.let_go()
+        return
+    }
+    o.no_final = true
+    o.d.passes.invalidate()
+    for b in std.mem.take(mut o.d.expected) { o.d.text.polish(b, .None) }
+    o.publish()
+    o.terminate(t)
+}
+
+// ---- Start and end ------------------------------------------------------------------------------
+
+/// Nothing could start. `detail`: the models' error, empty if it comes from elsewhere.
+pub fn Worker.refuse(mut o: Worker, prefix: str, message: str, detail: str) {
+    if !detail.is_empty() { o.state(.Error, detail) }
+    o.failed = .Some(prefix.clone())
+    o.say(.Failure { message: message.clone() })
+}
+
+/// The mic has just opened for dictation `generation + 1`.
+pub fn Worker.start(mut o: Worker, prefix: str, t: f64) {
+    if o.d.active() { return }
+    o.last_used = t
+    o.failed = .None
+    o.no_final = false
+    o.generation += 1
+    if o.models.is_none() {
+        o.batch += 1
+        o.models = .Some(Models {})
+        o.state(.Loading, "")
+        o.effects.push(.Preview { m: .Load { batch: o.batch } })
+        o.effects.push(.Final { m: .Load { batch: o.batch } })
+    }
+    o.effects.push(.Preview { m: .Begin { generation: o.generation } })
+    o.d = Dictation.new(o.generation, o.segmentation, prefix)
+    o.publish()
+}
+
+/// Forgets the dictation: no more replies, and the final model is freed.
+pub fn Worker.cancel(mut o: Worker, t: f64) {
+    o.failed = .None
+    if !o.d.active() { return }
+    if !o.d.ends { o.effects.push(.CloseMic) }
+    o.effects.push(.Cancel { token: o.d.token() })
+    o.effects.push(.Preview { m: .Finish { generation: o.d.generation } })
+    o.d = Dictation.new(0, o.segmentation, "")
+    o.last_used = t
+    if o.no_final { o.let_go() }
+}
+
+pub fn Worker.process(mut o: Worker, move m: Msg, t: f64) {
+    let g = o.d.generation
+    let listening = o.d.listening()
+    match move m {
+        .Cmd { c } => match c {
+            .Stop => if listening { o.finalize(.None, t) } else if o.failed is .Some(p) {
+                // Nothing was listening: return the earlier text rather than leave the interface waiting.
+                let text = p.clone()
+                o.failed = .None
+                o.say(.Stopped { text: move text, duration_s: 0.0 })
+            }
+            .Cancel => o.cancel(t)
+            .Start { .. } | .Quit => {}
+        }
+        .Audio { generation, pcm } => if generation == g && listening { o.audio(move pcm, t) }
+        .MicLost { generation } => if generation == g && listening { o.say(.Error { message: "Micro indisponible" }) }
+        .PreviewLoaded { batch, error } => if batch == o.batch { o.loaded(true, error, t) }
+        .FinalLoaded { batch, error } => if batch == o.batch { o.loaded(false, error, t) }
+        .Preview { generation, chunk, received, text } => if generation == g && g != 0 {
+            o.d.handled = received
+            let before = o.d.text.is_active.trim()
+            o.d.text.preview(chunk, text)
+            if o.d.text.is_active.trim() != before { o.d.changed_at = o.d.sent }
+            o.publish()
+            o.check(t)
+        }
+        .PreviewError { generation, error } => if generation == g && g != 0 { o.say(.Error { message: "Aperçu : $error" }) }
+        .BlockDone { generation, block, res } => if generation == g && g != 0 {
+            if res is .Err(e) { o.say(.Error { message: "Modèle final : $e" }) }
+            o.block_done(block, if res is .Ok(s) { .Some(s.clone()) } else { .None }, t)
+        }
+        .PassDone { generation, pass, res } => if generation == g && g != 0 { o.pass_done(pass, move res, t) }
+    }
+}
+
+// ---- During the dictation -----------------------------------------------------------------------
+
+priv fn Worker.audio(mut o: Worker, move pcm: Vec<f32>, t: f64) {
+    o.say(.Level { v: yada.engine.level(pcm.view_of()) })
+    let closed_ones = o.d.segmenter.push_by(pcm.view_of())
+    if !o.d.speaks {
+        let voice = o.d.segmenter.voice_frames
+        if o.d.segmenter.silence_s() >= SPEECH_SILENCE_S { o.d.voice_before = voice } else if voice - o.d.voice_before >= SPEECH_FRAMES {
+            o.d.speaks = true
+            o.say(.Speech)
+        }
+    }
+    o.d.sent += pcm.len()
+    o.effects.push(.Preview { m: .Audio { generation: o.d.generation, pcm: move pcm } })
+    for b in move closed_ones { o.close_block(move b, true) }
+    o.check(t)
+}
+
+/// The dictation ends by itself: `EndRule`, without the words.
+priv fn Worker.goes_quiet(o: Worker) -> bool {
+    let rate = yada.engine.segments.RATE.to_f64()
+    o.end.goes_quiet(yada.engine.end_words.Calm {
+        speaks: o.d.speaks
+        written: if o.d.last is .Some(p) { !p.stable.is_empty() || !p.tentative.is_empty() } else { false }
+        up_to_date: o.d.handled >= o.d.sent
+        listening_s: o.d.sent.to_f64() / rate
+        silence_s: o.d.segmenter.silence_s()
+        frozen_s: (o.d.sent - o.d.changed_at).to_f64() / rate
+    })
+}
+
+priv fn Worker.check(mut o: Worker, t: f64) {
+    if o.d.listening() && o.goes_quiet() {
+        o.finalize(.None, t)
+        return
+    }
+    // The preview must have caught up with the audio: the cut then falls at the right instant, and a
+    // "stop" already followed by speech is not taken for the last word.
+    if !o.d.listening() || o.d.handled < o.d.sent { return }
+    let silence = o.d.segmenter.silence_s()
+    // The text is recomposed only if the silence can decide something.
+    if silence < yada.engine.speculation.END_WORD_SILENCE_S { return }
+    o.check_pass(silence)
+    if !o.end.words { return }
+    let word = o.d.detector.check(o.d.text.hypothesis(), silence)
+    if word.is_some() { o.finalize(word, t) }
+}
+
+/// Short pause after speech: the whole open block goes to the final model.
+priv fn Worker.check_pass(mut o: Worker, silence: f64) {
+    if o.no_final || (o.d.sent - o.d.changed_at).to_f64() / yada.engine.segments.RATE.to_f64() < yada.engine.speculation.PREVIEW_STABLE_S { return }
+    let voice = o.d.segmenter.voice_frames
+    let view = yada.engine.speculation.Pane {
+        speech: o.d.segmenter.speech()
+        duration_s: o.d.segmenter.duration_s()
+        silence_s: silence
+        end_word: o.end.words && yada.engine.end_words.ends_with_word(o.d.text.hypothesis()).is_some()
+        closed: o.d.segmenter.pause_closes()
+        voice: voice
+        nothing_after: o.d.nothing_after()
+    }
+    if !o.d.passes.should_launch(view) { return }
+    let job = yada.engine.speculation.Job { pcm: o.d.segmenter.buffer(), draft: o.d.text.draft() }
+    let cut = o.d.text.cut_text()
+    let pass = o.d.passes.launch(cut, voice)
+    o.abandon()
+    o.effects.push(.Preview { m: .CutText { generation: o.d.generation, chunk: cut, rest: [] } })
+    o.effects.push(.Final { m: .Pass { generation: o.d.generation, pass: pass, job: move job } })
+}
+
+/// Frees the final model from replaced passes.
+priv fn Worker.abandon(mut o: Worker) { for j in std.mem.take(mut o.d.passes.cancelled) { o.effects.push(.Cancel { token: j }) } }
+
+/// A real job: the whole block to the final model.
+priv fn Worker.hand_over(mut o: Worker, block: u64, move job: yada.engine.speculation.Job) {
+    o.effects.push(.Final { m: .Block { generation: o.d.generation, block: block, token: o.d.token(), job: move job } })
+}
+
+/// A block closes: the preview starts afresh and the final model receives the audio. `rest`: the
+/// dictation continues.
+priv fn Worker.close_block(mut o: Worker, move b: yada.engine.segments.Block, rest: bool) {
+    o.d.passes.invalidate()
+    o.abandon()
+    let draft = o.d.text.draft()
+    let (block, chunk) = o.d.text.close()
+    o.d.changed_at = o.d.sent
+    if rest { o.effects.push(.Preview { m: .CutText { generation: o.d.generation, chunk: chunk, rest: o.d.segmenter.buffer() } }) }
+    if !b.speech && draft.is_empty() {
+        o.d.text.forget(block)
+    } else if o.no_final {
+        o.d.text.polish(block, .None)
+    } else {
+        // A soft voice falls below the threshold: the preview is enough to keep the block.
+        o.d.expected.push(block)
+        let yada.engine.segments.Block { pcm, .. } = move b
+        o.hand_over(block, yada.engine.speculation.Job { pcm: move pcm, draft: move draft })
+    }
+    o.publish()
+}
+
+priv fn Worker.block_done(mut o: Worker, block: u64, text: Option<str>, t: f64) {
+    o.d.expected.retain { x => x != block }
+    o.d.text.polish(block, text)
+    o.publish()
+    o.terminate(t)
+}
+
+priv fn Worker.pass_done(mut o: Worker, pass: u64, move res: Result<str, str>, t: f64) {
+    match o.d.passes.result(pass, move res) {
+        .Nothing => {}
+        .Live { cut, text } => {
+            o.d.text.polish_open(cut, text)
+            o.publish()
+            o.check(t)
+        }
+        .Promoted { block, res: r, backup } => {
+            // A promoted pass that fails gives way to a real job on the same audio.
+            if r is .Ok(s) { o.block_done(block, .Some(s.clone()), t) } else { o.hand_over(block, backup.clone()) }
+        }
+    }
+}
+
+// ---- End of dictation ---------------------------------------------------------------------------
+
+priv fn Worker.finalize(mut o: Worker, word: Option<yada.contracts.EndWord>, t: f64) {
+    o.effects.push(.CloseMic)
+    o.say(.Finalizing { word: word })
+    o.d.ends = true
+    o.d.ends_at = t
+    o.d.word = word
+    if o.d.segmenter.finish() is .Some(b) { o.close_last(b.clone()) }
+    o.effects.push(.Preview { m: .Finish { generation: o.d.generation } })
+    o.terminate(t)
+}
+
+/// The last block reuses the latest pass if it is up to date; otherwise a real job is launched.
+priv fn Worker.close_last(mut o: Worker, move b: yada.engine.segments.Block) {
+    let draft = o.d.text.draft()
+    if o.no_final || (!b.speech && draft.is_empty()) {
+        o.close_block(move b, false)
+        return
+    }
+    let yada.engine.segments.Block { pcm, .. } = move b
+    let job = yada.engine.speculation.Job { pcm: move pcm, draft: move draft }
+    let nothing_after = o.d.nothing_after()
+    match o.d.passes.finish(o.d.segmenter.voice_frames, nothing_after, o.d.text.block, move job) {
+        .Ready { text } => {
+            let (block, _) = o.d.text.close()
+            o.d.text.polish(block, .Some(text.clone()))
+            o.publish()
+        }
+        .Waiting => {
+            let (block, _) = o.d.text.close()
+            o.d.expected.push(block)
+            o.publish()
+        }
+        .Relaunch { job: w } => o.close_block(yada.engine.segments.Block { pcm: w.pcm.clone(), speech: true }, false)
+    }
+}
+
+/// Returns the text as soon as no more blocks are expected.
+priv fn Worker.terminate(mut o: Worker, t: f64) {
+    if !o.d.active() || !o.d.ends || !o.d.expected.is_empty() { return }
+    let d = std.mem.replace(mut o.d, Dictation.new(0, o.segmentation, ""))
+    let text = d.text.hypothesis()
+    if d.word is .Some(m) { text = yada.engine.end_words.withdraw(text, m) }
+    // The final model already writes numbers as digits; this is for a preview kept for want of better.
+    text = yada.engine.text.join(d.text.prefix, yada.engine.numbers.normalize(text))
+    let duration_s = d.sent.to_f64() / yada.engine.segments.RATE.to_f64()
+    o.last_used = t
+    o.say(if d.word is .Some(.Validated) { .Validated { text: move text, duration_s: duration_s } } else { .Stopped { text: move text, duration_s: duration_s } })
+    if o.no_final { o.let_go() }
+}
+
+/// Sends the text if it has changed.
+priv fn Worker.publish(mut o: Worker) {
+    let p = o.d.text.shared()
+    p.stable = yada.engine.text.join(o.d.text.prefix, p.stable)
+    if o.d.last == .Some(p.clone()) { return }
+    o.d.last = .Some(p.clone())
+    o.say(.Transcription { stable: p.stable.clone(), tentative: p.tentative.clone() })
+}

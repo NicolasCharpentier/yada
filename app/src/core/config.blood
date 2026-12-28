@@ -1,0 +1,58 @@
+/// The settings window, as a theme sees it. Live mockup: the values are not wired to the engine yet.
+namespace yada.config
+
+@derive(Eq, Show)
+pub struct Line { pub name: str, pub values: Vec<str>, pub help: str }
+
+pub fn lines() -> Vec<Line> {
+    [
+        Line { name: "Raccourci", values: ["⌘ D", "⌥ Espace", "⌃ ⌥ D"], help: "Commence et arrête la dictée. Entrée pour taper le tien." }
+        Line { name: "Micro", values: ["Celui du Mac", "AirPods", "Suivre macOS"], help: "Le micro que Yada écoute." }
+        Line { name: "Langue", values: ["Automatique", "Français", "English"], help: "Automatique accepte le français et l'anglais mélangés." }
+        Line { name: "Texte", values: ["Propre", "Mot à mot"], help: "Propre retire les « euh » et les répétitions." }
+        Line { name: "Modèle", values: ["Précis", "Léger"], help: "Précis pèse 2,4 Go. Léger pèse 0,5 Go, pour un Mac avec peu de mémoire." }
+        Line { name: "Mots de fin", values: ["Stop, valide", "Stop", "Aucun"], help: "« Stop » garde le texte à relire. « Valide » l'insère directement." }
+        Line { name: "Démarrage", values: ["Avec le Mac", "À la main"], help: "Ouvrir Yada quand la session démarre." }
+    ]
+}
+
+/// What the window shows at time `t`.
+pub struct Pane {
+    pub l: f32
+    pub h: f32
+    pub t: f64
+    pub dark: f32
+    pub lines: Vec<Line>
+    /// Index of the chosen value, line by line.
+    pub choice: Vec<u64>
+    /// Focused line, and its animated position (in lines).
+    pub focus: u64
+    pub place: f32
+    /// Fade of the line's help text, 0 to 1.
+    pub help: f32
+}
+
+const PAUSE: f64 = 2.4
+
+/// Demo: the focus moves down line by line, and changes the value of the "Langue" line.
+pub fn demo(l: f32, h: f32, t: f64, dark: f32) -> Pane {
+    let v = lines()
+    let n = v.len()
+    let step = (std.f64.max(t, 0.0) / PAUSE).to_u64()
+    let from = (std.f64.max(t, 0.0) - step.to_f64() * PAUSE).to_f32()
+    let focus = (step + 2) % n
+    let before = if step == 0 { focus } else { (step + 1) % n }
+    let choice: Vec<u64> = Vec.filled<u64>(n, 0)
+    if focus == 2 && from > 1.2 { choice[2] = 1 }
+    Pane {
+        l: l
+        h: h
+        t: t
+        dark: dark
+        lines: move v
+        choice: move choice
+        focus: focus
+        place: yada.curves.lerp(before.to_f32(), focus.to_f32(), yada.curves.spring(from, 0.34, 0.74))
+        help: yada.curves.gentle(0.04, 0.22, from)
+    }
+}

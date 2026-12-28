@@ -1,0 +1,48 @@
+/// Word merging and the editing field.
+namespace yada.words
+
+test "a corrected word keeps its date and its raw form" {
+    let a = merge([], "", "bonjour le mode", 1.0)
+    let b = merge(move a, "Bonjour le monde", "", 2.0)
+    assert b.len() == 3
+    assert b[2].text == "monde"
+    assert b[2].start == 1.0
+    assert b[2].raw == "mode"
+    assert b[2].validated == .Some(2.0)
+}
+
+test "a new word takes the current date" {
+    let a = merge([], "", "bonjour", 1.0)
+    let b = merge(move a, "", "bonjour toi", 2.0)
+    assert b[0].start == 1.0
+    assert b[1].start == 2.0
+    assert b[1].tentative
+}
+
+test "a validated word does not change lines" {
+    provide { yada.canvas.Native } {
+        let layout = yada.themes.Theme.Base.layout()
+        let before = merge([], "", "relance le benchmarque", 1.0)
+        layout.column = yada.canvas.measure("relance le benchmarque", layout.bold) - 2.0
+        let _ = arrange(mut before, layout)
+        assert before[2].line == 1
+        let after = merge(move before, "Relance le benchmark", "", 2.0)
+        let _ = arrange(mut after, layout)
+        assert after[2].line == 1
+        assert after[2].l == yada.canvas.measure("benchmark", layout.bold)
+    }
+}
+
+test "editing, accents, selection and undo" {
+    provide { yada.canvas.Native } {
+        let layout = yada.themes.Theme.Base.layout()
+        let e = yada.editing.Editor.new("été", 0.0)
+        assert e.key(.Backspace, ui.Mods {}, layout, 0.1) is .Moved
+        assert e.text == "ét"
+        e.choose_all(0.2)
+        e.insert("hiver", 0.3)
+        assert e.text == "hiver"
+        e.composed = "^"
+        assert e.displayed() == "hiver^"
+    }
+}

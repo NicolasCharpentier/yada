@@ -1,0 +1,50 @@
+/// `native/bridge.m` as seen from Blood, and the typed queues between threads.
+namespace yada.bridge
+
+/// Safe from any thread.
+pub shareable extern service Thread {
+    /// Monotonic clock, in seconds.
+    fn now() -> f64 = "yp_now"
+    /// Wakes up the UI loop.
+    fn wake_up() = "yp_wake_up"
+    fn log(s: [u8]) = "yp_log"
+}
+
+/// Main thread only.
+pub extern service Panel {
+    fn wakeup_fd() -> i32 = "yp_wakeup_fd"
+    fn wakeup_drain() = "yp_wakeup_drain"
+    fn next_event(mut n: [i32], mut text: [u8]) -> i32 = "yp_next_event"
+    fn accessory() = "yp_accessory"
+    fn keyboard(host: u64, is_active: u32) -> u32 = "yp_keyboard"
+    fn has_keyboard(host: u64) -> u32 = "yp_has_keyboard"
+    fn locked() -> u32 = "yp_locked"
+    fn zones(host: u64, z: [f32]) = "yp_zones"
+    fn dark() -> u32 = "yp_dark"
+    fn screen(x: f32, y: f32, mut o: [f32]) = "yp_screen"
+    fn shortcut(s: [u8]) -> i32 = "yp_shortcut"
+    fn shortcut_simulate() = "yp_shortcut_simulate"
+    fn simulated_keystroke(host: u64, s: [u8], code: u32) = "yp_simulated_keystroke"
+    fn clipboard(mut o: [u8]) -> u64 = "yp_clipboard"
+}
+
+/// One dated line in the log.
+pub fn log(s: str) needs { Thread } { Thread.log(s) }
+
+/// Posts a message for the dictation `dictation` and wakes up the UI loop.
+pub fn send(evts: std.sync.Sink<yada.contracts.Reply>, dictation: u64, move e: yada.contracts.EngineEvt) needs { Thread } {
+    let _ = evts.try_send(yada.contracts.Reply { dictation: dictation, e: move e })
+    Thread.wake_up()
+}
+
+pub fn screen(x: f32, y: f32) -> yada.contracts.Screen needs { Panel } {
+    let o: Vec<f32> = Vec.filled<f32>(6, 0.0)
+    Panel.screen(x, y, mut o.items.slice_mut(0, 6))
+    yada.contracts.Screen { x: o[0], y: o[1], l: o[2], h: o[3], bottom: o[4], y_appkit: o[5] }
+}
+
+pub fn clipboard() -> str needs { Panel } {
+    let o: Vec<u8> = Vec.filled<u8>(65536, 0)
+    let n = Panel.clipboard(mut o.items.slice_mut(0, 65536))
+    std.text.from_utf8_slice(o.view_of()[0..n]) catch { Malformed { .. } => "" }
+}

@@ -1,0 +1,1057 @@
+diff --git aa/src/arch/qwen3_asr/capabilities.cpp b/b/src/arch/qwen3_asr/capabilities.cpp
+index 1dd90c9..57d3bc2 100644
+--- aa/src/arch/qwen3_asr/capabilities.cpp
++++ b/b/src/arch/qwen3_asr/capabilities.cpp
+@@ -17,6 +17,11 @@ void apply_family_invariants(transcribe_model & model) {
+     // lists the BCP-47 codes). Translation is not advertised.
+     caps.supports_translate = false;
+ 
++    // [yada] Offline run() honors spec_k_drafts > 0: draft-guided speculative
++    // decoding, verified token by token against the greedy argmax. The draft
++    // text rides in transcribe_run_params::prefix (see model.cpp, spec_*).
++    caps.supports_spec_decode = true;
++
+     // Cancellation is wired at the per-run level. No PNC/ITN toggle; the
+     // Whisper-specific features do not apply here.
+     transcribe::set_feature(&model, TRANSCRIBE_FEATURE_CANCELLATION, true);
+diff --git aa/src/arch/qwen3_asr/decoder.cpp b/b/src/arch/qwen3_asr/decoder.cpp
+index 70de99b..203828f 100644
+--- aa/src/arch/qwen3_asr/decoder.cpp
++++ b/b/src/arch/qwen3_asr/decoder.cpp
+@@ -219,7 +219,14 @@ PrefillBuild build_prefill_graph(ggml_context *                   ctx,
+     pb.out = logits;
+     ggml_set_output(pb.out);
+ 
++    // [yada] On-device argmax: the first token costs a 4-byte readback instead
++    // of the vocab-sized logits vector + a host scan (same monotone argmax).
++    pb.argmax = ggml_argmax(ctx, logits);
++    ggml_set_name(pb.argmax, "dec.prefill_argmax");
++    ggml_set_output(pb.argmax);
++
+     ggml_build_forward_expand(gf, pb.out);
++    ggml_build_forward_expand(gf, pb.argmax);
+ 
+     if (pb.dumps.token_emb) {
+         ggml_build_forward_expand(gf, pb.dumps.token_emb);
+@@ -330,6 +337,81 @@ StepBuild build_step_graph(ggml_context *                   ctx,
+     return sb;
+ }
+ 
++// [yada] Verify graph (draft-guided speculative decode)
++
++VerifyBuild build_verify_graph(ggml_context *                   ctx,
++                               const QwenAsrWeights &           weights,
++                               const QwenAsrHParams &           hp,
++                               transcribe::causal_lm::KvCache & kv_cache,
++                               int                              T_verify,
++                               int                              max_n_kv,
++                               bool                             use_flash) {
++    VerifyBuild vb{};
++    vb.T_verify = T_verify;
++    vb.max_n_kv = max_n_kv;
++
++    if (ctx == nullptr || T_verify <= 0 || max_n_kv <= 0) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr verify: invalid arg (T_verify=%d, max_n_kv=%d)", T_verify,
++                max_n_kv);
++        return vb;
++    }
++    if (kv_cache.self_k == nullptr || kv_cache.self_v == nullptr) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr verify: kv_cache not initialized");
++        return vb;
++    }
++    if (max_n_kv > kv_cache.n_ctx) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr verify: max_n_kv=%d exceeds kv_cache.n_ctx=%d", max_n_kv,
++                kv_cache.n_ctx);
++        return vb;
++    }
++
++    const int   n_layer      = hp.dec_n_layers;
++    const float rms_eps      = hp.dec_rms_norm_eps;
++    const auto  block_params = to_block_params(hp);
++
++    vb.input_ids_in = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, T_verify);
++    ggml_set_name(vb.input_ids_in, "verify.input_ids");
++    ggml_set_input(vb.input_ids_in);
++
++    vb.positions_in = ggml_new_tensor_1d(ctx, GGML_TYPE_I32, T_verify);
++    ggml_set_name(vb.positions_in, "verify.positions");
++    ggml_set_input(vb.positions_in);
++
++    vb.kv_idx_in = ggml_new_tensor_1d(ctx, GGML_TYPE_I64, T_verify);
++    ggml_set_name(vb.kv_idx_in, "verify.kv_idx");
++    ggml_set_input(vb.kv_idx_in);
++
++    vb.mask_in = ggml_new_tensor_2d(ctx, GGML_TYPE_F16, max_n_kv, T_verify);
++    ggml_set_name(vb.mask_in, "verify.mask");
++    ggml_set_input(vb.mask_in);
++
++    ggml_cgraph * gf = ggml_new_graph_custom(ctx, /*size=*/8192, /*grads=*/false);
++    if (gf == nullptr) {
++        log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr verify: ggml_new_graph_custom failed");
++        return vb;
++    }
++    vb.graph = gf;
++
++    ggml_tensor * x = ggml_get_rows(ctx, weights.dec_embed.token_w, vb.input_ids_in);  // [hidden, T_verify]
++
++    for (int il = 0; il < n_layer; ++il) {
++        x = causal_lm::block_step_n(ctx, gf, x, to_block_view(weights.dec_blocks[il]), block_params, kv_cache, il,
++                                    T_verify, max_n_kv, vb.mask_in, vb.positions_in, vb.kv_idx_in, use_flash);
++    }
++
++    x                    = ggml_mul(ctx, ggml_rms_norm(ctx, x, rms_eps), weights.dec_final.norm_w);
++    ggml_tensor * logits = ggml_mul_mat(ctx, weights.dec_embed.token_w, x);  // [vocab, T_verify]
++    ggml_set_name(logits, "verify.logits");
++
++    ggml_tensor * amax = ggml_argmax(ctx, logits);  // [T_verify] i32
++    ggml_set_name(amax, "verify.argmax");
++    vb.out = amax;
++    ggml_set_output(vb.out);
++
++    ggml_build_forward_expand(gf, vb.out);
++    return vb;
++}
++
+ PrefillBuildBatched build_prefill_graph_batched(ggml_context *                   ctx,
+                                                 const QwenAsrWeights &           weights,
+                                                 const QwenAsrHParams &           hp,
+diff --git aa/src/arch/qwen3_asr/decoder.h b/b/src/arch/qwen3_asr/decoder.h
+index f43ac58..c12e07d 100644
+--- aa/src/arch/qwen3_asr/decoder.h
++++ b/b/src/arch/qwen3_asr/decoder.h
+@@ -57,6 +57,7 @@ struct PrefillBuild {
+     ggml_tensor * positions_in = nullptr;  // [T_prompt] i32 for RoPE
+     ggml_tensor * mask_in      = nullptr;  // [T_prompt, T_prompt] f16 (causal)
+     ggml_tensor * out          = nullptr;  // [vocab_size] — last-position logits
++    ggml_tensor * argmax       = nullptr;  // [1] i32 — on-device argmax of `out` [yada]
+     DecoderDumps  dumps{};
+     ggml_cgraph * graph = nullptr;
+ 
+@@ -114,6 +115,33 @@ StepBuild build_step_graph(ggml_context *                   ctx,
+                            int                              max_n_kv,
+                            bool                             use_flash);
+ 
++// ---------- Verify graph (spec decode, T_verify tokens) ----------  [yada]
++
++struct VerifyBuild {
++    ggml_tensor * input_ids_in = nullptr;  // [T_verify] i32
++    ggml_tensor * positions_in = nullptr;  // [T_verify] i32 (cur_past + j)
++    ggml_tensor * kv_idx_in    = nullptr;  // [T_verify] i64 (cur_past + j)
++    ggml_tensor * mask_in      = nullptr;  // [max_n_kv, T_verify] f16 (chunk mask)
++    ggml_tensor * out          = nullptr;  // [T_verify] i32 — per-position argmax
++    ggml_cgraph * graph        = nullptr;
++
++    int T_verify = 0;
++    int max_n_kv = 0;
++};
++
++// [yada] Static-shape multi-token step graph for draft-guided speculative
++// decoding: embeds T_verify tokens, runs causal_lm::block_step_n on every
++// block (K/V written at kv_idx_in, attention over [0, max_n_kv) under
++// mask_in), final RMSNorm + tied head, and an on-device argmax per position
++// so the readback is T_verify int32. Built once per run and reused.
++VerifyBuild build_verify_graph(ggml_context *                   ctx,
++                               const QwenAsrWeights &           weights,
++                               const QwenAsrHParams &           hp,
++                               transcribe::causal_lm::KvCache & kv_cache,
++                               int                              T_verify,
++                               int                              max_n_kv,
++                               bool                             use_flash);
++
+ // ---------- Batched prefill graph (B utterances, T tokens each) ----------
+ 
+ struct PrefillBuildBatched {
+diff --git aa/src/arch/qwen3_asr/model.cpp b/b/src/arch/qwen3_asr/model.cpp
+index e3fdb65..7001067 100644
+--- aa/src/arch/qwen3_asr/model.cpp
++++ b/b/src/arch/qwen3_asr/model.cpp
+@@ -24,6 +24,7 @@
+ #include "weights.h"
+ 
+ #include <algorithm>
++#include <cctype>
+ #include <cmath>
+ #include <cstdint>
+ #include <cstdio>
+@@ -545,6 +546,384 @@ transcribe_status encode_language_prefix(const transcribe::Tokenizer & tok,
+ 
+ namespace {  // reopen anon for the rest of the file's helpers.
+ 
++// ---------------------------------------------------------------------------
++// [yada] Draft-guided speculative decoding.
++//
++// The caller passes a cheap transcript of the same audio (Yada: the Nemotron
++// streaming preview) through transcribe_run_params::prefix with
++// spec_k_drafts > 0. It is NOT forced text: the step loop proposes up to K
++// draft tokens per pass, runs them through one T = K+1 verify forward, and
++// keeps a drafted token only where it equals the greedy argmax. The first
++// mismatch is replaced by the argmax itself, so the accepted sequence is the
++// greedy transcript; the draft can only change how many tokens one forward
++// pass yields.
++//
++// The draft and Qwen3 disagree on case, punctuation and the odd word, so the
++// draft is followed in a normalized text space (lowercase, word characters
++// only, single spaces) and re-anchored after every pass on the tail of what
++// Qwen3 actually generated.
++// ---------------------------------------------------------------------------
++
++// UTF-8 lead byte of a multi-byte letter we keep as a word character. C2 and
++// E2 lead the Latin-1 symbols (« » NBSP) and the general punctuation block
++// (’ “ ” … – —), which count as separators like ASCII punctuation.
++bool spec_is_word_lead(unsigned char c) {
++    if (c < 0x80) {
++        return std::isalnum(c) != 0;
++    }
++    return c >= 0xC3 && c != 0xE2;
++}
++
++// Lowercase one UTF-8 character in place (ASCII and the Latin-1 / Latin
++// Extended-A capitals French uses). Bytes are copied to `out`.
++void spec_lower_char(const std::string & s, size_t i, size_t len, std::string & out) {
++    const unsigned char c0 = static_cast<unsigned char>(s[i]);
++    if (len == 1) {
++        out.push_back(static_cast<char>(std::tolower(c0)));
++        return;
++    }
++    if (len == 2) {
++        const unsigned char c1 = static_cast<unsigned char>(s[i + 1]);
++        if (c0 == 0xC3 && c1 >= 0x80 && c1 <= 0x9E && c1 != 0x97) {  // À..Þ except ×
++            out.push_back(static_cast<char>(c0));
++            out.push_back(static_cast<char>(c1 + 0x20));
++            return;
++        }
++        if (c0 == 0xC5 && c1 == 0x92) {  // Œ -> œ
++            out.push_back(static_cast<char>(c0));
++            out.push_back(static_cast<char>(0x93));
++            return;
++        }
++    }
++    out.append(s, i, len);
++}
++
++size_t spec_utf8_len(unsigned char c) {
++    if (c < 0x80) {
++        return 1;
++    }
++    if ((c & 0xE0) == 0xC0) {
++        return 2;
++    }
++    if ((c & 0xF0) == 0xE0) {
++        return 3;
++    }
++    if ((c & 0xF8) == 0xF0) {
++        return 4;
++    }
++    return 1;  // stray continuation byte
++}
++
++// Normalized view of a text: word characters lowercased, every run of
++// separators collapsed to one ' '. src_end[i] is the byte offset in the
++// source just past the character that produced norm[i].
++struct SpecNorm {
++    std::string         norm;
++    std::vector<size_t> src_end;
++};
++
++SpecNorm spec_normalize(const std::string & s) {
++    SpecNorm n;
++    n.norm.reserve(s.size());
++    n.src_end.reserve(s.size());
++    size_t i = 0;
++    while (i < s.size()) {
++        const unsigned char c   = static_cast<unsigned char>(s[i]);
++        size_t              len = std::min(spec_utf8_len(c), s.size() - i);
++        if (spec_is_word_lead(c)) {
++            const size_t before = n.norm.size();
++            spec_lower_char(s, i, len, n.norm);
++            for (size_t k = before; k < n.norm.size(); ++k) {
++                n.src_end.push_back(i + len);
++            }
++        } else if (!n.norm.empty() && n.norm.back() != ' ') {
++            n.norm.push_back(' ');
++            n.src_end.push_back(i);  // a separator maps to where it starts
++        }
++        i += len;
++    }
++    return n;
++}
++
++class SpecDrafter {
++  public:
++    SpecDrafter(const transcribe::Tokenizer & tok, int32_t eos_id, int32_t asr_text_id, std::string draft,
++                std::vector<int32_t> header_ids) :
++        tok_(tok),
++        eos_id_(eos_id),
++        asr_text_id_(asr_text_id),
++        draft_(std::move(draft)),
++        header_(std::move(header_ids)),
++        dn_(spec_normalize(draft_)) {}
++
++    // Draft tokens to follow `gen` (every token generated so far, the last
++    // one not yet in the KV cache). `in_text` says whether the transcript
++    // body has started (the <asr_text> separator is in `gen`, or the caller
++    // seeded it in the prompt). Returns at most `k_max` tokens.
++    void propose(const std::vector<int32_t> & gen, size_t text_start, bool in_text, int k_max,
++                 std::vector<int32_t> & out) {
++        out.clear();
++        if (k_max <= 0) {
++            return;
++        }
++        if (!in_text) {
++            // Header phase: "language {Name}<asr_text>". Follow the guessed
++            // header while it matches, else just close it with <asr_text>.
++            bool on_header = gen.size() <= header_.size();
++            for (size_t i = 0; on_header && i < gen.size(); ++i) {
++                on_header = gen[i] == header_[i];
++            }
++            if (on_header) {
++                out.assign(header_.begin() + static_cast<std::ptrdiff_t>(gen.size()), header_.end());
++            } else if (asr_text_id_ >= 0) {
++                out.push_back(asr_text_id_);
++            }
++            if (static_cast<int>(out.size()) < k_max) {
++                std::vector<int32_t> body;
++                body_tokens(std::string(), k_max - static_cast<int>(out.size()), body);
++                out.insert(out.end(), body.begin(), body.end());
++            }
++        } else {
++            const std::string text =
++                tok_.decode(gen.data() + text_start, static_cast<int>(gen.size() - text_start));
++            body_tokens(text, k_max, out);
++        }
++        if (static_cast<int>(out.size()) > k_max) {
++            out.resize(static_cast<size_t>(k_max));
++        }
++    }
++
++  private:
++    // Locate `needle` (normalized, starting on a word boundary) in the draft
++    // inside [lo, hi). Returns the end offset or npos.
++    size_t find_in_draft(const std::string & needle, size_t lo, size_t hi) const {
++        if (needle.empty()) {
++            return std::string::npos;
++        }
++        const std::string & d = dn_.norm;
++        size_t              p = d.find(needle, lo);
++        while (p != std::string::npos && p < hi) {
++            if (p == 0 || d[p - 1] == ' ') {
++                return p + needle.size();
++            }
++            p = d.find(needle, p + 1);
++        }
++        return std::string::npos;
++    }
++
++    // Word-boundary starts of the last `n` words of a normalized text
++    // (trailing spaces already trimmed), last word first.
++    static std::vector<size_t> word_starts(const std::string & g, int n) {
++        std::vector<size_t> starts;
++        size_t              pos = g.size();
++        for (int i = 0; i < n && pos > 0; ++i) {
++            const size_t sp = g.rfind(' ', pos - 1);
++            if (sp == std::string::npos) {
++                starts.push_back(0);
++                break;
++            }
++            starts.push_back(sp + 1);
++            pos = sp;
++        }
++        return starts;
++    }
++
++    // Anchor `g` in the draft: try its last three, two, then one word(s) near
++    // the cursor. Returns the normalized end offset in the draft or npos.
++    size_t anchor(const std::string & g) const {
++        if (g.empty()) {
++            return std::string::npos;
++        }
++        const size_t lo     = cursor_ > k_back ? cursor_ - k_back : 0;
++        const size_t hi     = cursor_ + k_ahead;
++        const auto   starts = word_starts(g, 3);
++        // Longest tail first. For each, prefer a match that ends past the
++        // cursor (new words), so a short tail ("la") does not snap back onto
++        // an earlier occurrence; then accept one anywhere in the window.
++        for (auto it = starts.rbegin(); it != starts.rend(); ++it) {
++            const std::string tail = g.substr(*it);
++            if (it == starts.rend() - 1 && starts.size() > 1 && tail.size() < 3) {
++                continue;  // a lone "l" / "d" (from l', d') anchors anywhere
++            }
++            const size_t fwd = cursor_ >= tail.size() ? std::max(lo, cursor_ - tail.size() + 1) : lo;
++            size_t            e    = find_in_draft(tail, fwd, hi);
++            if (e == std::string::npos && fwd > lo) {
++                e = find_in_draft(tail, lo, hi);
++            }
++            if (e != std::string::npos) {
++                return e;
++            }
++        }
++        // Re-sync: a three-word tail is distinctive enough to trust anywhere
++        // past the cursor (the preview dropped or garbled a stretch).
++        // Both transcripts follow the same audio, so the anchor sits near the
++        // generated length; bound the search around it.
++        if (starts.size() == 3) {
++            const size_t expect = g.size();
++            const size_t g_lo   = std::max(lo, expect > expect / 4 + 48 ? expect - expect / 4 - 48 : 0);
++            const size_t g_hi   = expect + expect / 4 + 48;
++            if (const size_t e = find_in_draft(g.substr(starts[2]), g_lo, g_hi); e != std::string::npos) {
++                return e;
++            }
++        }
++        return std::string::npos;
++    }
++
++    // Lead byte of the last UTF-8 character of `s` (0 when empty).
++    static unsigned char last_char_lead(const std::string & s, size_t * start = nullptr) {
++        if (s.empty()) {
++            return 0;
++        }
++        size_t i = s.size() - 1;
++        while (i > 0 && (static_cast<unsigned char>(s[i]) & 0xC0) == 0x80) {
++            --i;
++        }
++        if (start != nullptr) {
++            *start = i;
++        }
++        return static_cast<unsigned char>(s[i]);
++    }
++
++    // Continuation tokens of the draft after the generated body `text`.
++    void body_tokens(const std::string & text, int k_max, std::vector<int32_t> & out) {
++        if (draft_.empty()) {
++            return;
++        }
++        std::string g = spec_normalize(text).norm;
++        while (!g.empty() && g.back() == ' ') {
++            g.pop_back();
++        }
++
++        size_t src_from = 0;  // byte offset in draft_ where the continuation starts
++        if (!g.empty()) {
++            size_t e = anchor(g);
++            if (e != std::string::npos) {
++                cursor_  = e;
++                src_from = dn_.src_end[e - 1];
++            } else {
++                // The last generated word is not in the draft (a substituted
++                // word, "pull" for "pool"): anchor on the words before it,
++                // skip one draft word and bet on the next one.
++                // The bet does not move the cursor: only a real anchor does,
++                // so repeated misses cannot drift it away from the text.
++                const auto   starts = word_starts(g, 1);
++                const size_t base_e = (!starts.empty() && starts[0] > 1) ? anchor(g.substr(0, starts[0] - 1)) : e;
++                if (base_e == std::string::npos) {
++                    return;  // lost: no proposal, the caller takes a plain step
++                }
++                size_t c = base_e;
++                while (c < dn_.norm.size() && dn_.norm[c] == ' ') {
++                    ++c;
++                }
++                const size_t sp = dn_.norm.find(' ', c);
++                if (sp == std::string::npos) {
++                    return;  // no draft word left to bet on
++                }
++                src_from = dn_.src_end[sp];  // a separator maps to where it starts
++            }
++        }
++
++        std::string         cont      = draft_.substr(src_from);
++        size_t              last_at   = 0;
++        const unsigned char last      = last_char_lead(text, &last_at);
++        const bool          ends_word = !text.empty() && spec_is_word_lead(last);
++        auto                strip_lead_separators = [&cont]() {
++            size_t skip = 0;
++            while (skip < cont.size() && !spec_is_word_lead(static_cast<unsigned char>(cont[skip]))) {
++                skip += spec_utf8_len(static_cast<unsigned char>(cont[skip]));
++            }
++            cont.erase(0, std::min(skip, cont.size()));
++        };
++        bool sentence_start = text.empty();
++        if (text.empty()) {
++            strip_lead_separators();
++        } else if (!ends_word) {
++            // The text already ends on punctuation or a space: drop the
++            // draft's own separators, and restore the space the next word's
++            // BPE token carries unless the text ends on ' ’ - or a space.
++            strip_lead_separators();
++            const std::string tail = text.substr(last_at);
++            const bool        glue = tail == " " || tail == "'" || tail == "-" || tail == "\xE2\x80\x99";
++            if (!glue && !cont.empty()) {
++                cont.insert(0, " ");
++            }
++            size_t t = text.size();
++            while (t > 0 && text[t - 1] == ' ') {
++                --t;
++            }
++            sentence_start = t > 0 && (text[t - 1] == '.' || text[t - 1] == '?' || text[t - 1] == '!');
++        } else {
++            // Mid-text after a word: keep the draft's separator verbatim
++            // (", ", "-", "'", " " or nothing when the word goes on).
++            const size_t first_word = cont.find_first_not_of(" ,;:.?!-'\"");
++            sentence_start          = cont.substr(0, first_word).find_first_of(".?!") != std::string::npos;
++        }
++        if (cont.empty() || cont.find_first_not_of(" ") == std::string::npos) {
++            out.push_back(eos_id_);
++            return;
++        }
++        if (french_) {
++            // French typography (Qwen3 writes "andive ?"): a space before ? ! ; :
++            for (size_t i = 1; i < cont.size(); ++i) {
++                const char c = cont[i];
++                if ((c == '?' || c == '!' || c == ';' || c == ':') && cont[i - 1] != ' ') {
++                    cont.insert(i, " ");
++                    ++i;
++                }
++            }
++        }
++        if (sentence_start) {
++            // Capitalize the first word: Qwen3 does, the preview may not.
++            size_t w = 0;
++            while (w < cont.size() && !spec_is_word_lead(static_cast<unsigned char>(cont[w]))) {
++                ++w;
++            }
++            if (w < cont.size()) {
++                const unsigned char c0 = static_cast<unsigned char>(cont[w]);
++                if (c0 < 0x80) {
++                    cont[w] = static_cast<char>(std::toupper(c0));
++                } else if (c0 == 0xC3 && w + 1 < cont.size()) {
++                    const unsigned char c1 = static_cast<unsigned char>(cont[w + 1]);
++                    if (c1 >= 0xA0 && c1 <= 0xBE && c1 != 0xB7) {
++                        cont[w + 1] = static_cast<char>(c1 - 0x20);
++                    }
++                }
++            }
++        }
++        // Encode a bounded window that ends on a word boundary, so the last
++        // token is not an artifact of the cut.
++        const size_t budget  = static_cast<size_t>(k_max) * 8 + 16;
++        const bool   reaches = cont.size() <= budget;
++        if (!reaches) {
++            const size_t sp = cont.rfind(' ', budget);
++            cont.resize(sp == std::string::npos || sp == 0 ? budget : sp);
++        }
++        std::vector<int32_t> ids;
++        if (tok_.encode(cont, ids) != TRANSCRIBE_OK) {
++            return;
++        }
++        out.insert(out.end(), ids.begin(), ids.end());
++        if (reaches) {
++            out.push_back(eos_id_);
++        }
++    }
++
++    static constexpr size_t k_back  = 24;
++    static constexpr size_t k_ahead = 96;
++
++    const transcribe::Tokenizer & tok_;
++    int32_t                       eos_id_;
++    int32_t                       asr_text_id_;
++    std::string                   draft_;
++    std::vector<int32_t>          header_;
++    SpecNorm                      dn_;
++    size_t                        cursor_ = 0;      // normalized offset in the draft
++    bool                          french_ = false;  // French typography (space before ? ! ; :)
++
++  public:
++    void set_french(bool on) { french_ = on; }
++};
++
+ // Host-side pack [n_mels, T_mel] mel into batched chunks
+ // [mel_per_chunk, n_mels, 1, n_chunks]. Chunks shorter than
+ // mel_per_chunk are zero-padded.
+@@ -656,6 +1035,14 @@ transcribe_status run(transcribe_session *          session,
+         lang_prefix_ptr = &lang_prefix_ids;
+     }
+ 
++    // [yada] spec_k_drafts > 0: draft-guided speculative decoding (prefix =
++    // draft text, optional). -1 (default) and 0 keep plain greedy stepping.
++    constexpr int k_spec_k_min = 2;
++    constexpr int k_spec_k_max = 16;
++    const int     spec_k       = (params != nullptr && params->spec_k_drafts > 0)
++                                     ? std::clamp(static_cast<int>(params->spec_k_drafts), k_spec_k_min, k_spec_k_max)
++                                     : 0;
++
+     transcribe::debug::init();
+ 
+     // Mel front-end.
+@@ -865,7 +1252,7 @@ transcribe_status run(transcribe_session *          session,
+     // graph's flash-attn path wants pow2 attention width). A pre-allocated
+     // smaller cache is freed and re-allocated.
+     int want_n_ctx = 1024;
+-    while (want_n_ctx < T_prompt + max_new) {
++    while (want_n_ctx < T_prompt + max_new + spec_k) {
+         want_n_ctx *= 2;
+     }
+     if (want_n_ctx > ceiling) {
+@@ -947,6 +1334,11 @@ transcribe_status run(transcribe_session *          session,
+         ggml_backend_tensor_set(pb.mask_in, mask.data(), 0, mask.size() * sizeof(ggml_fp16_t));
+     }
+ 
++    // [yada] Cooperative abort before prefill (e.g. cancelled speculative run).
++    if (cc->poll_abort()) {
++        return TRANSCRIBE_ERR_ABORTED;
++    }
++
+     const int64_t t_prefill_compute_start = ggml_time_us();
+     t_prefill_build_us                    = t_prefill_compute_start - t_prefill_build_start;
+     if (const ggml_status gs = ggml_backend_sched_graph_compute(cc->sched, pb.graph); gs != GGML_STATUS_SUCCESS) {
+@@ -970,27 +1362,13 @@ transcribe_status run(transcribe_session *          session,
+     try_dump("dec.out_before_head", pb.dumps.out_before_head, "dec.out_before_head");
+     try_dump("dec.logits_raw", pb.dumps.logits_raw, "dec.logits_raw");
+ 
+-    // Read prefill logits + first argmax.
+-    const int64_t      t_prefill_logits_start = ggml_time_us();
+-    const int          vocab                  = cm->hparams.dec_vocab_size;
+-    std::vector<float> logits(vocab);
+-    ggml_backend_tensor_get(pb.out, logits.data(), 0, logits.size() * sizeof(float));
+-
+-    auto argmax = [&](const std::vector<float> & v) -> int32_t {
+-        int32_t best   = 0;
+-        float   best_v = v[0];
+-        for (int32_t i = 1; i < static_cast<int32_t>(v.size()); ++i) {
+-            if (v[i] > best_v) {
+-                best_v = v[i];
+-                best   = i;
+-            }
+-        }
+-        return best;
+-    };
+-
++    // [yada] First token: on-device argmax (4-byte readback). The logits
++    // stay a graph output for the dec.logits_raw dump.
++    const int64_t        t_prefill_logits_start = ggml_time_us();
++    const int            vocab                  = cm->hparams.dec_vocab_size;
+     std::vector<int32_t> generated_ids;
+-    int32_t              next_tok = argmax(logits);
+-    generated_ids.push_back(next_tok);
++    int32_t              next_tok = 0;
++    ggml_backend_tensor_get(pb.argmax, &next_tok, 0, sizeof(int32_t));
+     t_prefill_logits_us = ggml_time_us() - t_prefill_logits_start;
+ 
+     // Step loop.
+@@ -1001,8 +1379,9 @@ transcribe_status run(transcribe_session *          session,
+     // workload (T_prompt written + up to max_new generated). Metal's flash-attn
+     // kernels dispatch ~30% faster (M4 Max) when K/V ne[1] is a power of 2, so
+     // round up; floor of 1024 (smaller just hits the slow-misaligned branch).
++    // [yada] + spec_k: a verify pass writes up to K rows past the accepted ones.
+     int max_n_kv = 1024;
+-    while (max_n_kv < T_prompt + max_new) {
++    while (max_n_kv < T_prompt + max_new + spec_k) {
+         max_n_kv *= 2;
+     }
+     if (max_n_kv > cc->kv_cache.n_ctx) {
+@@ -1038,36 +1417,220 @@ transcribe_status run(transcribe_session *          session,
+                             "Lower transcribe_session_params.n_ctx or shorten the audio.");
+         return TRANSCRIBE_ERR_OOM;
+     }
++    // [yada] Verify graph (spec decode), built once next to the step graph, on
++    // its OWN scheduler: ggml_backend_sched points graph nodes at input copies
++    // it frees on reset, so two graphs cannot take turns on one scheduler.
++    // Each keeps its allocation for the whole run; the pass picks the graph.
++    const int   T_verify = spec_k + 1;
++    VerifyBuild vb{};
++    std::unique_ptr<ggml_backend_sched, decltype(&ggml_backend_sched_free)> sched_verify(nullptr,
++                                                                                         &ggml_backend_sched_free);
++    if (spec_k > 0) {
++        vb = build_verify_graph(cc->compute_ctx, cm->weights, cm->hparams, cc->kv_cache, T_verify, max_n_kv,
++                                /*use_flash=*/cc->decoder_use_flash);
++        if (vb.graph == nullptr || vb.out == nullptr) {
++            return TRANSCRIBE_ERR_GGUF;
++        }
++        sched_verify.reset(ggml_backend_sched_new(cm->plan.scheduler_list.data(), nullptr,
++                                                  static_cast<int>(cm->plan.scheduler_list.size()), 8192, false, true));
++        if (sched_verify == nullptr) {
++            log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr verify: ggml_backend_sched_new failed");
++            return TRANSCRIBE_ERR_BACKEND;
++        }
++        transcribe::configure_sched_n_threads(sched_verify.get(), cc->n_threads);
++        if (!TRANSCRIBE_ALLOC_SCHED_GRAPH(sched_verify.get(), vb.graph, "qwen3_asr")) {
++            transcribe::log_msg(TRANSCRIBE_LOG_LEVEL_ERROR,
++                                "qwen3_asr verify: graph allocation failed — out of memory. "
++                                "Lower transcribe_session_params.n_ctx or shorten the audio.");
++            return TRANSCRIBE_ERR_OOM;
++        }
++    }
+     const int64_t t_step_build_once_us = ggml_time_us() - t_step_build_start;
+ 
+-    // Mask buffer reused host-side across steps. Starts all -inf; per step we
+-    // zero positions [0, cur_past] (attend) and leave the rest -inf.
++    // Mask buffer reused host-side across steps. Starts all -inf; positions
++    // [0, cur_past] are zeroed (attend) as cur_past advances, the rest stays
++    // -inf — including any rejected speculative rows a verify pass left
++    // beyond cur_past, which the next write overwrites anyway.
+     const ggml_fp16_t        mask_zero    = ggml_fp32_to_fp16(0.0f);
+     const ggml_fp16_t        mask_neg_inf = ggml_fp32_to_fp16(-INFINITY);
+     std::vector<ggml_fp16_t> step_mask(max_n_kv, mask_neg_inf);
++    int                      step_mask_hi = 0;  // step_mask[0, step_mask_hi) is zeroed
++
++    // [yada] Spec-decode state.
++    const int32_t asr_text_id = cm->tok.find("<asr_text>");
++    bool          in_text     = lang_prefix_ptr != nullptr;  // body starts right away when seeded
++    size_t        text_start  = 0;                           // index in generated_ids where the body starts
++    std::unique_ptr<SpecDrafter> drafter;
++    std::vector<int32_t>         props;
++    std::vector<int32_t>         v_ids, v_pos, v_amax;
++    std::vector<int64_t>         v_kv;
++    std::vector<ggml_fp16_t>     v_mask;
++    if (spec_k > 0) {
++        std::vector<int32_t> header;
++        if (lang_prefix_ptr == nullptr && asr_text_id >= 0) {
++            // Auto-detect: guess the "language French<asr_text>" header Yada
++            // mostly sees; a wrong guess is rejected at its first token.
++            if (encode_language_prefix(cm->tok, "fr", header) != TRANSCRIBE_OK) {
++                header.clear();
++            }
++        }
++        drafter = std::make_unique<SpecDrafter>(cm->tok, eos_id, asr_text_id,
++                                                params->prefix != nullptr ? std::string(params->prefix) : std::string(),
++                                                std::move(header));
++        if (lang_prefix_ptr != nullptr) {
++            drafter->set_french(std::strncmp(params->language, "fr", 2) == 0);
++        }
++        v_ids.assign(T_verify, 0);
++        v_pos.assign(T_verify, 0);
++        v_amax.assign(T_verify, 0);
++        v_kv.assign(T_verify, 0);
++        v_mask.assign(static_cast<size_t>(max_n_kv) * T_verify, mask_neg_inf);
++    }
++    constexpr int k_spec_backoff_min = 2;
++    constexpr int k_spec_backoff_max = 16;
++    int spec_passes = 0, spec_drafted = 0, spec_accepted = 0, spec_tokens = 0, spec_misses = 0, spec_cooldown = 0;
++    int spec_backoff = k_spec_backoff_min;
++    int        plain_steps = 0;
++    const bool spec_trace  = spec_k > 0 && transcribe::env::flag("TRANSCRIBE_QWEN3_SPEC_TRACE");
++
++    // Accept one greedy token; false when decoding must stop on it.
++    bool repeating = false;
++    auto accept    = [&](int32_t tok) -> bool {
++        generated_ids.push_back(tok);
++        if (!in_text && tok == asr_text_id) {
++            in_text    = true;
++            text_start = generated_ids.size();
++            if (drafter != nullptr) {
++                const std::string header_text =
++                    cm->tok.decode(generated_ids.data(), static_cast<int>(generated_ids.size()));
++                drafter->set_french(header_text.find("French") != std::string::npos);
++            }
++        }
++        if (tok == eos_id) {
++            return false;
++        }
++        if (transcribe::stop_on_repetition(generated_ids, "qwen3_asr run")) {
++            cc->mark_repetition_stop();
++            repeating = true;
++            return false;
++        }
++        return static_cast<int32_t>(generated_ids.size()) < max_new;
++    };
++    accept(next_tok);
+ 
+     // Per-step timers.
+     int64_t       t_step_set_us     = 0;
+     int64_t       t_step_comp_us    = 0;
+     int64_t       t_step_get_us     = 0;
+     const int64_t t_step_loop_start = ggml_time_us();
+-    bool          repeating         = false;
+-    while (next_tok != eos_id && static_cast<int32_t>(generated_ids.size()) < max_new && cur_past + 1 <= max_n_kv) {
++    while (!repeating && next_tok != eos_id && static_cast<int32_t>(generated_ids.size()) < max_new &&
++           cur_past + 1 <= max_n_kv) {
++        // [yada] Cooperative abort between decode steps (~25 ms granularity).
++        if (cc->poll_abort()) {
++            return TRANSCRIBE_ERR_ABORTED;
++        }
+         const int64_t t_set0 = ggml_time_us();
+ 
++        // [yada] Draft up to K tokens; each pass can add k+1 tokens, so keep
++        // k below the remaining budget.
++        int k = 0;
++        if (drafter != nullptr && spec_cooldown == 0 && cur_past + T_verify <= max_n_kv) {
++            const int budget = max_new - static_cast<int>(generated_ids.size());
++            drafter->propose(generated_ids, text_start, in_text, std::min(spec_k, budget - 1), props);
++            k = static_cast<int>(props.size());
++        }
++        if (spec_cooldown > 0) {
++            --spec_cooldown;
++        }
++
++        if (k > 0) {
++            // ---- Verify pass: [next_tok, d0..d(k-1)] at cur_past.. ----
++            v_ids[0] = next_tok;
++            for (int j = 0; j < T_verify; ++j) {
++                if (j > 0) {
++                    // Pad past k with the last draft: those rows sit beyond
++                    // every accepted position, so the causal mask hides them
++                    // from the real queries and the next pass overwrites them.
++                    v_ids[j] = props[static_cast<size_t>(std::min(j, k) - 1)];
++                }
++                v_pos[j] = cur_past + j;
++                v_kv[j]  = cur_past + j;
++            }
++            transcribe::causal_lm::fill_prefill_chunk_mask(v_mask.data(), max_n_kv, T_verify, cur_past);
++            ggml_backend_tensor_set(vb.input_ids_in, v_ids.data(), 0, v_ids.size() * sizeof(int32_t));
++            ggml_backend_tensor_set(vb.positions_in, v_pos.data(), 0, v_pos.size() * sizeof(int32_t));
++            ggml_backend_tensor_set(vb.kv_idx_in, v_kv.data(), 0, v_kv.size() * sizeof(int64_t));
++            ggml_backend_tensor_set(vb.mask_in, v_mask.data(), 0, v_mask.size() * sizeof(ggml_fp16_t));
++
++            const int64_t t_set1 = ggml_time_us();
++            t_step_set_us += t_set1 - t_set0;
++            if (const ggml_status gs = ggml_backend_sched_graph_compute(sched_verify.get(), vb.graph);
++                gs != GGML_STATUS_SUCCESS) {
++                log_msg(TRANSCRIBE_LOG_LEVEL_ERROR, "qwen3_asr verify: graph compute failed (%d)",
++                        static_cast<int>(gs));
++                return TRANSCRIBE_ERR_BACKEND;
++            }
++            const int64_t t_comp1 = ggml_time_us();
++            t_step_comp_us += t_comp1 - t_set1;
++            ggml_backend_tensor_get(vb.out, v_amax.data(), 0, v_amax.size() * sizeof(int32_t));
++
++            // Greedy check: v_amax[j] is the argmax after v_ids[0..j]. Accept
++            // it; it is the next verified input only if it equals draft j.
++            int m        = 0;
++            int accepted = 0;
++            for (int j = 0; j <= k; ++j) {
++                const int32_t tok = v_amax[static_cast<size_t>(j)];
++                ++m;
++                const bool hit   = j < k && tok == props[static_cast<size_t>(j)];
++                const bool go_on = accept(tok);
++                next_tok         = tok;
++                accepted += hit ? 1 : 0;
++                if (!go_on || !hit) {
++                    break;
++                }
++            }
++            if (spec_trace) {
++                const std::string d = cm->tok.decode(props.data(), k);
++                const std::string g = cm->tok.decode(generated_ids.data() + generated_ids.size() - m, m);
++                log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG, "qwen3_asr spec: +%d/%d  draft[%s]  got[%s]", accepted, k,
++                        d.c_str(), g.c_str());
++            }
++            cur_past += m;
++            cc->kv_cache.n    = cur_past + 1;
++            cc->kv_cache.head = cur_past + 1;
++            ++spec_passes;
++            spec_drafted += k;
++            spec_accepted += accepted;
++            spec_tokens += m;
++            // Back off to plain steps (cheaper than a verify pass that yields
++            // one token) after two misses in a row, longer each time the
++            // draft stays off; any hit resets it.
++            if (accepted == 0) {
++                if (++spec_misses >= 2) {
++                    spec_cooldown = spec_backoff;
++                    spec_backoff  = std::min(spec_backoff * 2, k_spec_backoff_max);
++                    spec_misses   = 0;
++                }
++            } else {
++                spec_misses  = 0;
++                spec_backoff = k_spec_backoff_min;
++            }
++            t_step_get_us += ggml_time_us() - t_comp1;
++            continue;
++        }
++
++        // ---- Plain single-token step ----
+         ggml_backend_tensor_set(sb.input_id_in, &next_tok, 0, sizeof(int32_t));
+         const int32_t pos_val = cur_past;
+         ggml_backend_tensor_set(sb.position_in, &pos_val, 0, sizeof(int32_t));
+         const int64_t kv_idx_val = cur_past;
+         ggml_backend_tensor_set(sb.kv_idx_in, &kv_idx_val, 0, sizeof(int64_t));
+ 
+-        // Mask: mark the newly-added position as attendable. Positions
+-        // [0, cur_past) were zeroed in prior iterations; just set the
+-        // new one. (On iter 0, zero everything in [0, cur_past].)
+-        if (cur_past == T_prompt) {
+-            std::fill(step_mask.begin(), step_mask.begin() + cur_past + 1, mask_zero);
+-        } else {
+-            step_mask[cur_past] = mask_zero;
++        // Mask: positions [0, cur_past] attendable (cur_past is the row this
++        // step writes), everything beyond stays -inf.
++        if (step_mask_hi <= cur_past) {
++            std::fill(step_mask.begin() + step_mask_hi, step_mask.begin() + cur_past + 1, mask_zero);
++            step_mask_hi = cur_past + 1;
+         }
+         ggml_backend_tensor_set(sb.mask_in, step_mask.data(), 0, static_cast<size_t>(max_n_kv) * sizeof(ggml_fp16_t));
+ 
+@@ -1084,16 +1647,12 @@ transcribe_status run(transcribe_session *          session,
+         int32_t argmax_tok = 0;
+         ggml_backend_tensor_get(sb.out, &argmax_tok, 0, sizeof(int32_t));
+         next_tok = argmax_tok;
+-        generated_ids.push_back(next_tok);
+         cur_past += 1;
+         cc->kv_cache.n    = cur_past + 1;
+         cc->kv_cache.head = cur_past + 1;
++        ++plain_steps;
+         t_step_get_us += ggml_time_us() - t_comp1;
+-        if (next_tok != eos_id && transcribe::stop_on_repetition(generated_ids, "qwen3_asr run")) {
+-            cc->mark_repetition_stop();
+-            repeating = true;
+-            break;
+-        }
++        accept(next_tok);
+     }
+     t_step_loop_us = ggml_time_us() - t_step_loop_start;
+     n_steps        = static_cast<int>(generated_ids.size()) - 1;
+@@ -1176,7 +1735,7 @@ transcribe_status run(transcribe_session *          session,
+                 "  enc_d2h          %8.2f ms  (%d floats)\n"
+                 "  prefill_build    %8.2f ms  (kv_init + prompt + graph + sched + uploads)\n"
+                 "  prefill_compute  %8.2f ms  (T_prompt=%d)\n"
+-                "  prefill_logits   %8.2f ms  (readback + argmax, vocab=%d)\n"
++                "  prefill_logits   %8.2f ms  (argmax readback, vocab=%d)\n"
+                 "  step_loop        %8.2f ms  (%d steps, %.2f ms/step)\n"
+                 "    ctx_reset    %8.2f ms  (%.3f ms/step)\n"
+                 "    graph_build  %8.2f ms  (%.3f ms/step)\n"
+@@ -1195,6 +1754,22 @@ transcribe_status run(transcribe_session *          session,
+                 (n_steps > 0) ? (t_step_set_us * ms / n_steps) : 0.0, t_step_comp_us * ms,
+                 (n_steps > 0) ? (t_step_comp_us * ms / n_steps) : 0.0, t_step_get_us * ms,
+                 (n_steps > 0) ? (t_step_get_us * ms / n_steps) : 0.0, sum_ms);
++        if (spec_k > 0) {
++            const int n_passes = spec_passes + plain_steps;
++            log_msg(TRANSCRIBE_LOG_LEVEL_DEBUG,
++                    "qwen3_asr spec decode (K=%d, draft %zu bytes):\n"
++                    "  spec_passes      %8d  (verify forwards, T=%d)\n"
++                    "  plain_steps      %8d  (1-token forwards)\n"
++                    "  spec_drafted     %8d\n"
++                    "  spec_accepted    %8d  (accept_rate %.1f %%)\n"
++                    "  spec_total_tokens %7d  (%.2f tokens/verify pass)\n"
++                    "  forwards         %8d  for %d tokens (%.2f ms/forward)",
++                    spec_k, params->prefix != nullptr ? std::strlen(params->prefix) : static_cast<size_t>(0),
++                    spec_passes, T_verify, plain_steps, spec_drafted, spec_accepted,
++                    spec_drafted > 0 ? 100.0 * spec_accepted / spec_drafted : 0.0, spec_tokens,
++                    spec_passes > 0 ? static_cast<double>(spec_tokens) / spec_passes : 0.0, n_passes, n_steps,
++                    n_passes > 0 ? t_step_loop_us * ms / n_passes : 0.0);
++        }
+     }
+ 
+     cc->full_text   = transcript_text;
+diff --git aa/src/arch/voxtral_realtime/model.cpp b/b/src/arch/voxtral_realtime/model.cpp
+index e682753..bce473b 100644
+--- aa/src/arch/voxtral_realtime/model.cpp
++++ b/b/src/arch/voxtral_realtime/model.cpp
+@@ -1361,6 +1361,61 @@ void compact_enc_ring(Session * cc, Model * cm, int keep, int from_slot) {
+     }
+ }
+ 
++// [yada] Nudge for the streaming decoder.
++//
++// With a short delay (< 30 tokens), Voxtral Realtime can stay stuck on
++// [STREAMING_PAD] while speech goes on: after a pause, the run of PADs feeds
++// itself, and whole sentences disappear, sometimes until the end of the clip.
++// It is not the quantization (same with Q8_0), nor Metal (same on CPU), nor the
++// KV cache (same with F32): the offline path gets stuck too with a short delay,
++// and only delay 30 (2.4 s) works. The logits show it: in silence, PAD wins by
++// 8 to 14 logits; while stuck, the runner-up is [STREAMING_WORD], only 2 to 5
++// logits behind on every syllable, without ever getting ahead. A single push is
++// enough: once a word is emitted, the model goes back to normal.
++//
++// Rule: when PAD wins but [STREAMING_WORD] is second by less than `margin`
++// logits, it is a near miss. On the `n`-th near miss since the last non-PAD
++// token, we emit [STREAMING_WORD]. At the start of a normal sentence, the model
++// brushes past WORD once, then emits it by itself: forcing on the first near miss
++// damages the first word. And nothing before the first word of the stream: getting
++// stuck always follows a pause after speech, while forcing at the onset damages
++// the first word. Adjustable for measurements with YADA_VOXTRAL_NUDGE="margin,n"
++// ("0" disables it). The logits are only read back when PAD wins.
++constexpr float k_nudge_margin = 3.0f;
++constexpr int   k_nudge_n      = 2;
++
++static bool nudge_pad(Session * cc, const Model * cm, ggml_tensor * logits_t, int vocab) {
++    static float margin = k_nudge_margin;
++    static int   n     = k_nudge_n;
++    static bool  loaded    = false;
++    if (!loaded) {
++        loaded = true;
++        if (const char * e = std::getenv("YADA_VOXTRAL_NUDGE")) {
++            margin = std::strtof(e, nullptr);
++            if (const char * v = std::strchr(e, ',')) {
++                n = std::atoi(v + 1);
++            }
++        }
++    }
++    if (margin <= 0.0f || !cc->stream_has_spoken) {
++        return false;
++    }
++    const int pad  = cm->specials.streaming_pad;
++    const int word = pad + 1;  // [STREAMING_WORD] follows [STREAMING_PAD] in the tekken vocabulary
++    std::vector<float> lg(static_cast<size_t>(vocab));
++    ggml_backend_tensor_get(logits_t, lg.data(), 0, lg.size() * sizeof(float));
++    int second = -1;
++    for (int i = 0; i < vocab; ++i) {
++        if (i != pad && (second < 0 || lg[i] > lg[second])) {
++            second = i;
++        }
++    }
++    if (second != word || lg[pad] - lg[word] >= margin) {
++        return false;
++    }
++    return ++cc->stream_near_miss >= n;
++}
++
+ // The incremental streaming driver. Recomputes the cheap mel + conv stem over
+ // the accumulated (left-padded) buffer, then advances the EXPENSIVE encoder
+ // transformer (StaticCache ring) and decoder (persistent KV) one audio
+@@ -1801,6 +1856,13 @@ transcribe_status stream_process(Session * cc, Model * cm, bool is_final, bool *
+             }
+             int32_t tok = 0;
+             ggml_backend_tensor_get(sb.out, &tok, 0, sizeof(int32_t));
++            if (tok == cm->specials.streaming_pad && nudge_pad(cc, cm, sb.logits, vocab)) {
++                tok = cm->specials.streaming_pad + 1;  // [STREAMING_WORD]
++            }
++            if (tok != cm->specials.streaming_pad) {
++                cc->stream_near_miss   = 0;
++                cc->stream_has_spoken = true;
++            }
+             cc->stream_next_tok = tok;
+             cc->stream_dec_pos  = cur + 1;
+             // Bookkeeping only (block_step reads n_ctx / max_n_kv, not n / head);
+@@ -1921,6 +1983,8 @@ transcribe_status stream_begin(transcribe_session * session,
+     cc->stream_dec_pos     = 0;
+     cc->stream_next_tok    = 0;
+     cc->stream_eos         = false;
++    cc->stream_near_miss       = 0;
++    cc->stream_has_spoken  = false;
+     cc->stream_generated.clear();
+     cc->stream_n_audio_clamp = -1;
+ 
+@@ -2059,6 +2123,8 @@ void stream_reset(transcribe_session * session) {
+     cc->stream_dec_pos     = 0;
+     cc->stream_next_tok    = 0;
+     cc->stream_eos         = false;
++    cc->stream_near_miss       = 0;
++    cc->stream_has_spoken  = false;
+     cc->stream_generated.clear();
+     cc->stream_n_audio_clamp = -1;
+ }
+diff --git aa/src/arch/voxtral_realtime/voxtral_realtime.h b/b/src/arch/voxtral_realtime/voxtral_realtime.h
+index 3a035ed..c879b1e 100644
+--- aa/src/arch/voxtral_realtime/voxtral_realtime.h
++++ b/b/src/arch/voxtral_realtime/voxtral_realtime.h
+@@ -119,6 +119,11 @@ struct Session final : public transcribe_session {
+     int                            stream_dec_pos     = 0;      // next decoder position
+     int32_t                        stream_next_tok    = 0;      // last emitted token (step input)
+     bool                           stream_eos         = false;
++    // [yada] Near misses of [STREAMING_WORD] since the last non-PAD token (decoder nudge,
++    // see nudge_pad in model.cpp).
++    int                            stream_near_miss       = 0;
++    // [yada] A non-PAD token was already emitted in this stream.
++    bool                           stream_has_spoken  = false;
+     std::vector<int32_t>           stream_generated;            // emitted token ids
+     int                            stream_n_audio_clamp = -1;   // ceil(mel_frames/8) decode cap
+ 
+diff --git aa/src/transcribe-asr.cpp b/b/src/transcribe-asr.cpp
+index 179914d..0f1d61e 100644
+--- aa/src/transcribe-asr.cpp
++++ b/b/src/transcribe-asr.cpp
+@@ -212,7 +212,13 @@ transcribe_status validate_prompting(const transcribe_model * model, const trans
+     }
+     // Ignoring a prefix would make the output repeat the prefix's words and
+     // silently break callers that stitch text together, so it is a hard gate.
+-    if (has_prefix && !transcribe::has_feature(model, TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX)) {
++    // [yada] On a model that honors spec decode, spec_k_drafts > 0 turns the
++    // prefix into a speculative DRAFT (e.g. a streaming preview): every
++    // drafted token is verified against the greedy argmax, so the output is
++    // the plain greedy transcript and the draft only changes the speed.
++    const bool prefix_is_spec_draft = has_prefix && params->spec_k_drafts > 0 && model->caps.supports_spec_decode &&
++                                      !transcribe::has_feature(model, TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX);
++    if (has_prefix && !prefix_is_spec_draft && !transcribe::has_feature(model, TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX)) {
+         return reject(TRANSCRIBE_ERR_INVALID_ARG,
+                       "this model does not support a transcript prefix (TRANSCRIBE_FEATURE_TRANSCRIPT_PREFIX)");
+     }

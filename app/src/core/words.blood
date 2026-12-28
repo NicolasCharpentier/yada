@@ -1,0 +1,264 @@
+/// The displayed words, dated and placed. A tentative word corrected by the engine keeps its date and
+/// remembers its previous form (`raw`), so that a theme can cross-fade one into the other.
+namespace yada.words
+
+@derive(Eq, Show)
+pub struct Word {
+    pub text: str
+    /// Time it appeared (same clock as `State.t`).
+    pub start: f64
+    pub tentative: bool
+    /// Time it was validated; `.None` while it is tentative.
+    pub validated: Option<f64> = .None
+    /// Tentative form just before validation; empty if the word arrived already validated.
+    pub raw: str = ""
+    /// Place: line within the whole text, abscissa in the column, widths in `bold` and `regular`
+    /// (the light one measures `raw` if there is one).
+    pub line: u64 = 0
+    pub x: f32 = 0.0
+    pub l: f32 = 0.0
+    pub regular_l: f32 = 0.0
+    /// Arrival of the form shown: `start`, or later if the preview corrected the word. The previous form
+    /// is then in `State.leaving`.
+    pub fresh_at: f64 = 0.0
+    /// What is left to slide to the final place (`x` = place + this remainder).
+    pub slide: yada.curves.Spring = yada.curves.Spring {}
+    pub place: f32 = 0.0
+    pub pose: bool = false
+    /// Departure of a form that was corrected, removed or wrapped to another line: it fades out where it
+    /// was (`State.leaving`), without interrupting its validation or its slide. `force`: its presence at
+    /// that time.
+    pub left_at: Option<f64> = .None
+    pub force: f32 = 1.0
+    /// It appears or fades out alone, with no other form at the same place.
+    pub only: bool = false
+}
+
+/// Fade durations of a correction in place. The old form holds long enough for the new one to take over:
+/// the text does not get lighter in between.
+const COMING: f32 = 0.12
+const DEPARTURE_FROM: f32 = 0.04
+const DEPARTURE_TO: f32 = 0.20
+/// Word inserted, removed or wrapped: the old one leaves first, its neighbors slide, and the new one
+/// appears once there is room. Words do not overlap.
+const UNBOUND: f32 = 0.09
+const PLACE_FROM: f32 = 0.08
+const PLACE_TO: f32 = 0.20
+/// Period of a word's slide to its place.
+pub const SLIDE: f32 = 0.2
+
+/// Presence `0..1` of the form shown.
+pub fn Word.presence(m: Word, t: f64) -> f32 {
+    if m.left_at is .Some(a) {
+        let s = (t - a).to_f32()
+        return m.force * (1.0 - if m.only { yada.curves.gentle(0.0, UNBOUND, s) } else { yada.curves.gentle(DEPARTURE_FROM, DEPARTURE_TO, s) })
+    }
+    if m.fresh_at <= m.start { return 1.0 }
+    let s = (t - m.fresh_at).to_f32()
+    if m.only { yada.curves.gentle(PLACE_FROM, PLACE_TO, s) } else { yada.curves.gentle(0.0, COMING, s) }
+}
+
+priv fn Word.leave(m: Word, t: f64, only: bool) -> Word { Word { force: m.presence(t), left_at: .Some(t), only: only, ..m.clone() } }
+
+/// True if validation shortened or lengthened the word, punctuation aside: its neighbors slide at once,
+/// so it must change without waiting for the wave.
+pub fn Word.change(w: Word) -> bool {
+    if w.raw.is_empty() { return false }
+    let a = w.raw.len()
+    let b = w.text.len()
+    a > b + 1 || b > a + 1
+}
+
+/// Comparable form of a word: no case, no punctuation.
+pub fn norm(s: str) -> str {
+    let o: str = ""
+    for c in std.text.lower(s).chars() {
+        let punctuation = c < 48 || (c > 57 && c < 97) || (c > 122 && c < 192) || (c >= 0x2010 && c < 0x2070)
+        if !punctuation { std.text.push_char(mut o, c) }
+    }
+    o
+}
+
+/// Date given to words already known (resume): no arrival animation.
+const OLD: f64 = 30.0
+
+/// Starts again from a text already settled.
+pub fn from(prefix: str, t: f64) -> Vec<Word> {
+    let o: Vec<Word> = []
+    for w in std.text.split_whitespace(prefix) {
+        o.push(Word { text: w.clone(), start: t - OLD, tentative: false, validated: .Some(t - OLD), fresh_at: t - OLD })
+    }
+    o
+}
+
+/// True if `text` is made of these words, all settled.
+pub fn same_ones(words: Vec<Word>, text: str) -> bool {
+    let v = std.text.split_whitespace(text)
+    if v.len() != words.len() { return false }
+    for i in 0..v.len() { if words[i].text != v[i] || words[i].validated.is_none() { return false } }
+    true
+}
+
+priv fn alike(aged: Vec<Word>, norms: Vec<str>, k: u64, text: str, n: str) -> bool {
+    aged[k].text == text || (!n.is_empty() && norms[k] == n)
+}
+
+/// Merges the new text with the displayed words and carries their dates over.
+pub fn merge(move aged: Vec<Word>, stable: str, tentative: str, t: f64) -> Vec<Word> {
+    let leaving: Vec<Word> = []
+    correct(move aged, stable, tentative, t, mut leaving)
+}
+
+/// Like `merge`, and stores in `leaving` the forms that give way.
+pub fn correct(move aged: Vec<Word>, stable: str, tentative: str, t: f64, mut leaving: Vec<Word>) -> Vec<Word> {
+    let incoming = std.text.split_whitespace(stable)
+    let closed_ones = incoming.len()
+    for w in std.text.split_whitespace(tentative) { incoming.push(w.clone()) }
+    let norms: Vec<str> = []
+    for m in aged { norms.push(norm(m.text)) }
+    let o: Vec<Word> = Vec.with_capacity<Word>(incoming.len())
+    let resumed: Vec<bool> = Vec.filled<bool>(aged.len(), false)
+    let j: u64 = 0
+    let last: f64 = -1.0e18
+    for i in 0..incoming.len() {
+        let text = incoming[i].clone()
+        let n = norm(text)
+        let is_tentative = i >= closed_ones
+        // `before`: the displayed word this one succeeds; `inserted`: word added between two known words
+        // (it takes the date of the next one, with no raw form).
+        let before: Option<u64> = .None
+        let inserted = false
+        if j < aged.len() {
+            if alike(aged, norms, j, text, n) {
+                before = .Some(j)
+                j += 1
+            } else {
+                let jump: Option<u64> = .None
+                for k in j + 1..std.num.min(j + 4, aged.len()) {
+                    if jump.is_none() && alike(aged, norms, k, text, n) { jump = .Some(k) }
+                }
+                if jump is .Some(k) {
+                    before = .Some(k)
+                    j = k + 1
+                } else {
+                    before = .Some(j)
+                    if i + 1 < incoming.len() && alike(aged, norms, j, incoming[i + 1], norm(incoming[i + 1])) { inserted = true } else { j += 1 }
+                }
+            }
+        }
+        let m = Word { text: move text, start: t, tentative: is_tentative, fresh_at: t }
+        if !is_tentative { m.validated = .Some(t) }
+        m.only = inserted
+        if before is .Some(k) {
+            m.start = aged[k].start
+            if !is_tentative && !inserted {
+                if aged[k].validated.is_some() {
+                    m.validated = aged[k].validated
+                    m.raw = aged[k].raw.clone()
+                } else {
+                    m.raw = aged[k].text.clone()
+                }
+            }
+            if !inserted {
+                let v = aged[k]
+                resumed[k] = true
+                m.x = v.x
+                m.line = v.line
+                m.slide = v.slide
+                m.place = v.place
+                m.pose = v.pose
+                m.fresh_at = v.fresh_at
+                m.only = v.only
+                // Tentative turned settled: the theme itself fades `raw` into `text`.
+                let settled = v.validated.is_some()
+                if (settled || is_tentative) && (v.text != m.text || settled == is_tentative) {
+                    if v.pose { leaving.push(v.leave(t, false)) }
+                    m.fresh_at = t
+                    m.only = false
+                    m.raw = ""
+                }
+            }
+        }
+        // A word is never older than the one before it.
+        m.start = std.f64.max(m.start, last)
+        last = m.start
+        o.push(move m)
+    }
+    for k in 0..aged.len() { if !resumed[k] && aged[k].pose { leaving.push(aged[k].leave(t, true)) } }
+    o
+}
+
+/// Places the words in the column; returns the number of lines.
+pub fn arrange(mut words: Vec<Word>, layout: yada.contracts.Layout) -> u64 needs { yada.canvas.Native } {
+    let space = yada.canvas.measure("a a", layout.bold) - 2.0 * yada.canvas.measure("a", layout.bold)
+    let x: f32 = 0.0
+    let line: u64 = 0
+    for i in 0..words.len() {
+        let l = yada.canvas.measure(words[i].text, layout.bold)
+        let raw = if words[i].raw.is_empty() { words[i].text.clone() } else { words[i].raw.clone() }
+        // Room for the raw form stays reserved: a validated word does not change lines.
+        if x > 0.0 && x + std.f32.max(l, yada.canvas.measure(raw, layout.bold)) > layout.column {
+            x = 0.0
+            line += 1
+        }
+        words[i].line = line
+        // On the half point: once at rest, a word falls on the pixels.
+        words[i].x = half(x)
+        words[i].l = l
+        words[i].regular_l = yada.canvas.measure(raw, layout.regular)
+        x += l + space
+    }
+    line + 1
+}
+
+/// Takes the places from the editor, if it does hold the same words: entering and leaving editing does
+/// not move the text. Otherwise returns false and changes nothing.
+pub fn place_like(mut words: Vec<Word>, ed: yada.editing.Editor, layout: yada.contracts.Layout) -> bool needs { yada.canvas.Native } {
+    if ed.words.len() != words.len() { return false }
+    for i in 0..words.len() { if words[i].text != ed.words[i].text { return false } }
+    for i in 0..words.len() {
+        words[i].line = ed.words[i].line
+        words[i].x = ed.words[i].x
+        words[i].l = ed.words[i].l
+        words[i].regular_l = yada.canvas.measure(if words[i].raw.is_empty() { words[i].text.clone() } else { words[i].raw.clone() }, layout.regular)
+    }
+    true
+}
+
+/// After a new layout: a word that stayed on its line slides from the place where it was seen, velocity
+/// included; a word that changes lines fades out here and appears there.
+/// `before`: line and abscissa seen just before.
+pub fn slide_to(mut words: Vec<Word>, before: Vec<(u64, f32)>, t: f64, mut leaving: Vec<Word>) {
+    for i in 0..words.len() {
+        let place = words[i].x
+        let (line, x) = before[i]
+        if words[i].pose && line == words[i].line {
+            words[i].slide.x = x - place
+            words[i].slide.t = t
+        } else {
+            if words[i].pose {
+                let p = words[i].leave(t, true)
+                p.line = line
+                p.x = x
+                leaving.push(move p)
+                words[i].fresh_at = t
+                words[i].only = true
+            }
+            words[i].slide.align(0.0, t)
+        }
+        words[i].place = place
+        words[i].pose = true
+        words[i].x = place + words[i].slide.x
+    }
+}
+
+/// Opacity of a line from its visible rank: it fades as it leaves at the top, and appears at the bottom
+/// as the panel makes room for it.
+pub fn at_edge(rank: f32, lines: f32) -> f32 { yada.curves.sat(1.0 + rank * 1.6) * yada.curves.sat((lines - rank) * 1.6) }
+
+/// True when a text rests on the pixels. In motion it must not snap to them: it would advance in steps
+/// while the rest slides.
+pub fn pose(x: f32, y: f32) -> bool { std.f32.abs(x - half(x)) < 0.015 && std.f32.abs(y - half(y)) < 0.015 }
+
+/// To the nearest half point: the place of a still text.
+pub fn half(x: f32) -> f32 { std.f32.round(x * 2.0) * 0.5 }

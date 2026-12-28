@@ -1,0 +1,227 @@
+/// The editing field: text, cursor, selection, undo, composed input (dead accents, IME). No drawing here,
+/// themes read `Editor`. Positions are in bytes.
+namespace yada.editing
+
+@derive(Eq, Show)
+pub struct Stage { pub text: str, pub cursor: u64 }
+
+/// A visual line: bytes `start..end` of the displayed text.
+@derive(Copy, Eq, Show)
+pub struct Line { pub start: u64, pub end: u64 }
+
+/// A word of the displayed text, at its place in the column (abscissa on the half point).
+@derive(Eq, Show)
+pub struct EditedWord { pub text: str, pub line: u64, pub x: f32, pub l: f32 }
+
+@derive(Eq, Show)
+pub struct Editor {
+    pub text: str = ""
+    pub cursor: u64 = 0
+    /// Other end of the selection; equal to `cursor` when there is none.
+    pub anchor: u64 = 0
+    /// Composed input in progress, to be shown underlined at the cursor.
+    pub composed: str = ""
+    /// Time of the last gesture: the cursor stays solid right after it, then blinks.
+    pub key_at: f64 = 0.0
+    pub lines: Vec<Line> = []
+    /// The words of the lines: themes draw them one by one, as during dictation.
+    pub words: Vec<EditedWord> = []
+    /// Text and layout for which `lines` and `words` hold.
+    pub cut: str = ""
+    pub cut_set: Option<yada.contracts.Layout> = .None
+    pub pass: Vec<Stage> = []
+    pub future: Vec<Stage> = []
+    /// Abscissa kept by up and down.
+    pub column_x: Option<f32> = .None
+}
+
+/// What a key did.
+@derive(Copy, Eq, Show)
+pub enum Effect {
+    /// Not for the editor.
+    Ignore
+    Moved
+    Copy
+    CutText
+    Paste
+}
+
+pub fn Editor.new(text: str, t: f64) -> Editor {
+    Editor { text: text.clone(), cursor: text.len(), anchor: text.len(), key_at: t }
+}
+
+pub fn Editor.selection(e: Editor) -> (u64, u64) { (std.num.min(e.cursor, e.anchor), std.num.max(e.cursor, e.anchor)) }
+
+pub fn Editor.chosen_text(e: Editor) -> str {
+    let (a, b) = e.selection()
+    e.text[a..b].clone()
+}
+
+/// The text as displayed, composed input included.
+pub fn Editor.displayed(e: Editor) -> str {
+    if e.composed.is_empty() { return e.text.clone() }
+    let (a, b) = e.selection()
+    let o: str = e.text[0..a].clone()
+    o.push(e.composed)
+    o.push(e.text[b..e.text.len()])
+    o
+}
+
+priv fn Editor.hold(mut e: Editor) {
+    e.pass.push(Stage { text: e.text.clone(), cursor: e.cursor })
+    e.future.clear()
+    if e.pass.len() > 200 { e.pass.drop_front(1) }
+}
+
+/// Replaces the selection.
+pub fn Editor.insert(mut e: Editor, s: str, t: f64) {
+    e.hold()
+    let (a, b) = e.selection()
+    let o: str = e.text[0..a].clone()
+    o.push(s)
+    let c = o.len()
+    o.push(e.text[b..e.text.len()])
+    e.text = move o
+    e.arrange(c, false, t)
+    e.composed = ""
+}
+
+pub fn Editor.arrange(mut e: Editor, octet: u64, widen: bool, t: f64) {
+    e.cursor = e.text.floor_char_boundary(std.num.min(octet, e.text.len()))
+    if !widen { e.anchor = e.cursor }
+    e.key_at = t
+    e.column_x = .None
+}
+
+/// Double click: the word around the byte.
+pub fn Editor.choose_word(mut e: Editor, octet: u64, t: f64) {
+    let (a, b) = ui.edit_run(e.text, 0, e.text.len(), octet)
+    e.arrange(a, false, t)
+    e.arrange(b, true, t)
+}
+
+pub fn Editor.choose_all(mut e: Editor, t: f64) {
+    e.anchor = 0
+    e.cursor = e.text.len()
+    e.key_at = t
+}
+
+priv fn swap(mut from: Vec<Stage>, mut to: Vec<Stage>, mut text: str, mut cursor: u64) -> bool {
+    let p = from.pop() catch { NotFound { .. } => return false }
+    to.push(Stage { text: text.clone(), cursor: cursor })
+    text = p.text.clone()
+    cursor = p.cursor
+    true
+}
+
+/// Visual line of the cursor.
+pub fn Editor.cursor_line(e: Editor) -> u64 { e.line_of(e.cursor) }
+
+/// Visual line of a byte.
+pub fn Editor.line_of(e: Editor, octet: u64) -> u64 {
+    let n: u64 = 0
+    for i in 0..e.lines.len() { if e.lines[i].start <= octet { n = i } }
+    n
+}
+
+/// Breaks the lines again to the theme's column; does nothing if nothing changed.
+pub fn Editor.cut_text(mut e: Editor, layout: yada.contracts.Layout) needs { yada.canvas.Native } {
+    let seen = e.displayed()
+    if !e.lines.is_empty() && e.cut == seen { if e.cut_set is .Some(m) { if m == layout { return } } }
+    e.cut = seen.clone()
+    e.cut_set = .Some(layout.clone())
+    let starts = yada.canvas.cut_text(seen, layout.bold, layout.column)
+    e.lines.clear()
+    for i in 0..starts.len() {
+        let end = if i + 1 < starts.len() { starts[i + 1].to_u64() } else { seen.len() }
+        e.lines.push(Line { start: starts[i].to_u64(), end: end })
+    }
+    e.words.clear()
+    for i in 0..e.lines.len() {
+        let l = e.lines[i]
+        let line = seen[l.start..l.end].clone()
+        let o: u64 = 0
+        for w in std.text.split_whitespace(line) {
+            let p = line[o..line.len()].find(w) catch { NotFound { .. } => continue }
+            let x = yada.canvas.abscissa(line, layout.bold, o + p)
+            e.words.push(EditedWord { text: w.clone(), line: i, x: std.f32.round(x * 2.0) * 0.5, l: yada.canvas.measure(w, layout.bold) })
+            o += p + w.len()
+        }
+    }
+}
+
+/// A named key or a shortcut. Enter and Escape do not come through here.
+pub fn Editor.key(mut e: Editor, key: ui.KeyIn, mods: ui.Mods, layout: yada.contracts.Layout, t: f64) -> Effect needs { yada.canvas.Native } {
+    if key is .Up | .Down {
+        e.vertical(key is .Down, mods.shift, layout, t)
+        return .Moved
+    }
+    if key is .Space {
+        e.insert(" ", t)
+        return .Moved
+    }
+    let n = e.text.len()
+    match ui.edit_key(key, mods) {
+        .Move { unit, right, extend } => {
+            let (a, b) = e.selection()
+            let c = if a != b && !extend && unit is .Grapheme { if right { b } else { a } } else { ui.edit_step(e.text, 0, n, e.cursor, right, unit) }
+            e.arrange(c, extend, t)
+            .Moved
+        }
+        .Delete { unit, right } => {
+            if e.cursor == e.anchor { e.cursor = ui.edit_step(e.text, 0, n, e.cursor, right, unit) }
+            if e.cursor != e.anchor { e.insert("", t) }
+            .Moved
+        }
+        .SelectAll => {
+            e.choose_all(t)
+            .Moved
+        }
+        .Copy => .Copy
+        .Cut => .CutText
+        .Paste => .Paste
+        .Undo => {
+            if swap(mut e.pass, mut e.future, mut e.text, mut e.cursor) { let c = e.cursor; e.arrange(c, false, t) }
+            .Moved
+        }
+        .Redo => {
+            if swap(mut e.future, mut e.pass, mut e.text, mut e.cursor) { let c = e.cursor; e.arrange(c, false, t) }
+            .Moved
+        }
+        .Pass => .Ignore
+    }
+}
+
+priv fn Editor.vertical(mut e: Editor, bottom: bool, widen: bool, layout: yada.contracts.Layout, t: f64) needs { yada.canvas.Native } {
+    let i = e.cursor_line()
+    let x = e.column_x ?? e.abscissa(e.cursor, layout)
+    if !bottom && i == 0 {
+        e.arrange(0, widen, t)
+    } else if bottom && i + 1 >= e.lines.len() {
+        let n = e.text.len()
+        e.arrange(n, widen, t)
+    } else {
+        let o = e.byte_at(if bottom { i + 1 } else { i - 1 }, x, layout)
+        e.arrange(o, widen, t)
+    }
+    e.column_x = .Some(x)
+}
+
+/// Abscissa of a byte within its line.
+pub fn Editor.abscissa(e: Editor, octet: u64, layout: yada.contracts.Layout) -> f32 needs { yada.canvas.Native } {
+    if e.lines.is_empty() { return 0.0 }
+    let l = e.lines[e.line_of(octet)]
+    let seen = e.displayed()
+    if l.end > seen.len() { return 0.0 }
+    yada.canvas.abscissa(seen[l.start..l.end].clone(), layout.bold, octet - l.start)
+}
+
+/// Byte closest to abscissa `x` on line `line` (click, up and down).
+pub fn Editor.byte_at(e: Editor, line: u64, x: f32, layout: yada.contracts.Layout) -> u64 needs { yada.canvas.Native } {
+    if e.lines.is_empty() { return 0 }
+    let l = e.lines[std.num.min(line, e.lines.len() - 1)]
+    if l.end > e.text.len() { return e.text.len() }
+    let o = l.start + yada.canvas.byte_at(e.text[l.start..l.end].clone(), layout.bold, x)
+    // End of a wrapped line: stay before the space or newline that ends it.
+    if o >= l.end && line + 1 < e.lines.len() && l.end > l.start { std.text.prev_grapheme(e.text, l.end) } else { o }
+}

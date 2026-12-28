@@ -1,0 +1,175 @@
+/// Entry point and options (see `HELP`).
+namespace yada
+
+const HELP: str = """
+    yada — local voice dictation for macOS
+
+      (no option)              starts the app; Cmd+D starts and stops dictation
+      --theme ID               gallium (the default), or base, the example to start from
+      --shortcut cmd+d
+      --dark | --light         forces the appearance
+      --demo                   plays all the states in a loop, without mic or model
+      --showcase               all the windows of a theme, live, in a single window
+          --theme ID   --light | --dark   --output IMAGE.png [--width 1500] (no window)
+      --smoothness [S]         demo of S seconds (20), without a window, then a report on the compute
+                               of each frame (0: met, 1: missed, 2: screen off or locked)
+          --screen             in the real window: frames actually displayed
+      --fake                   real app, fake engine and fake system (nothing is pasted)
+      --reload                 recompiles the shaders when their files change
+      --checks                 checks shortcut, menu, keyboard and cadence, then quits
+                               (code 1: failure, 2: screen locked, keyboard not verifiable)
+
+      --capture                writes PNGs without opening a window:
+          --theme ID|all    --state NAME|all    --output FOLDER (captures)
+          --light | --dark (default: both)
+          --at SECONDS         instant of the scene (default: the one that shows it best)
+          --frames N --interval S   film: N frames starting at --at
+          --continuity         without writing: looks for frame jumps, scene by scene
+          --numbers            the same on the themes' numbers alone, in a few seconds
+          --size WxH (768x432)      --transparent (no backdrop)
+      --states                 lists the states
+      --transcribe WAV[,WAV…] | scenarios:WAV   engine trial, without mic
+          --model GGUF    --final GGUF          other models
+      --wav FILE               real app and real models, a WAV in place of the mic and the fake
+                               system: nothing is listened to or pasted
+          --trial dictation|cancel   plays the gesture on this WAV without displaying anything,
+                               writes its timings to the log, then quits
+          --after SECONDS      wait between launch and the shortcut (1)
+      --outlet PORT            port of the outlet offered to other apps (9232; 0: closed; see
+                               OUTLET.md). Closed by default with --demo, --fake or --wav
+      --mic                    mic trial for two seconds
+    """
+
+priv fn value(args: Vec<str>, name: str) -> Option<str> {
+    for i in 0..args.len() { if args[i] == name && i + 1 < args.len() { return .Some(args[i + 1].clone()) } }
+    .None
+}
+
+priv fn real(s: Option<str>, fallback: f64) -> f64 {
+    if s is .Some(x) { std.num.parse_f64(x) catch { Malformed { .. } => fallback } } else { fallback }
+}
+
+pub fn main() -> u8 {
+    provide { std.sys.Host, ui.WindowHost, std.tasks.PoolTasks, yada.canvas.Native, yada.bridge.Thread, yada.bridge.Panel, yada.engine.Native, yada.system.Native, yada.outlet.Native } {
+        let args = std.os.args()
+        if args.contains("--help") {
+            std.sys.Stdio.eprintln(HELP)
+            return 0
+        }
+        if args.contains("--states") {
+            std.sys.Stdio.eprintln(std.text.join(yada.scenes.names(), "\n"))
+            return 0
+        }
+        if args.contains("--transcribe") { return yada.engine.trial.transcribe(value(args, "--transcribe") ?? "", value(args, "--model") ?? "", value(args, "--final") ?? "") }
+        if args.contains("--mic") { return yada.engine.trial.mic() }
+        let dark: Option<bool> = if args.contains("--dark") { .Some(true) } else if args.contains("--light") { .Some(false) } else { .None }
+        let id = value(args, "--theme")
+        if args.contains("--capture") {
+            let name = id ?? "all"
+            let themes: Vec<yada.themes.Theme> = []
+            if name == "all" { themes = yada.themes.all() } else if yada.themes.from_id(name) is .Some(th) { themes.push(th) } else {
+                yada.bridge.log("unknown theme: $name")
+                return 2
+            }
+            let state = value(args, "--state") ?? "all"
+            let d = yada.capture.Request {
+                themes: move themes
+                scenes: yada.scenes.choose(state)
+                nights: if dark is .Some(n) { [n] } else { [false, true] }
+                a: if args.contains("--at") { .Some(real(value(args, "--at"), 0.0)) } else { .None }
+                images: std.f64.max(real(value(args, "--frames"), 1.0), 1.0).to_u64()
+                interval: real(value(args, "--interval"), 0.05)
+                output: value(args, "--output") ?? "captures"
+                backdrop: !args.contains("--transparent")
+            }
+            if value(args, "--size") is .Some(s) {
+                let c = s.split("x")
+                if c.len() == 2 {
+                    d.l = real(.Some(c[0].clone()), 768.0).to_f32()
+                    d.h = real(.Some(c[1].clone()), 432.0).to_f32()
+                }
+            }
+            if args.contains("--numbers") { return if yada.capture.digits(d) == 0 { 0 } else { 1 } }
+            if args.contains("--continuity") { return if yada.capture.continuity(d) == 0 { 0 } else { 1 } }
+            std.sys.Fs.make_dir_all(d.output) catch { std.sys.IoError { .. } => {} }
+            return if yada.capture.run(d) == 0 { 0 } else { 1 }
+        }
+
+        if args.contains("--showcase") {
+            let th = yada.themes.from_id(id ?? yada.themes.FALLBACK.id())
+            let .Some(departure) = th else {
+                yada.bridge.log("unknown theme: ${id ?? ""}")
+                return 2
+            }
+            if value(args, "--output") is .Some(f) { return yada.showcase.snapshot(departure, dark ?? true, f, real(value(args, "--width"), 1500.0).to_f32()) }
+            return yada.showcase.open(departure, dark)
+        }
+
+        let home = std.sys.Env.var("HOME") ?? "."
+        let data = "$home/Library/Application Support/yada"
+        std.sys.Fs.make_dir_all(data) catch { std.sys.IoError { .. } => yada.bridge.log("cannot create the data folder") }
+        let smoothness = if args.contains("--smoothness") { real(value(args, "--smoothness"), 20.0) } else { 0.0 }
+        let demo = args.contains("--demo") || smoothness > 0.0
+        let checks = args.contains("--checks")
+        let wav = value(args, "--wav") ?? ""
+        let fake_engine = demo || checks || args.contains("--fake")
+        let fake = fake_engine || !wav.is_empty()
+        let settings = if fake { "" } else { "$data/theme" }
+        let kept = if settings.is_empty() { "" } else { std.sys.Fs.read_text(settings) catch { std.sys.IoError { .. } | Malformed { .. } => "" } }
+        let theme = yada.themes.FALLBACK
+        for th in yada.themes.selectable() { if th.id() == kept.trim() { theme = th } }
+        if id is .Some(x) {
+            let .Some(th) = yada.themes.from_id(x) else {
+                yada.bridge.log("unknown theme: $x")
+                return 2
+            }
+            theme = th
+        }
+        let options = Options {
+            theme: theme
+            shortcut: value(args, "--shortcut") ?? "cmd+d"
+            dark: dark
+            demo: demo
+            smoothness: smoothness
+            offscreen: smoothness > 0.0 && !args.contains("--screen")
+            tracked: std.sys.Env.var("YADA_SMOOTHNESS").is_some()
+            welcome: !fake
+            checks: checks
+            trial: if wav.is_empty() { "" } else { value(args, "--trial") ?? "" }
+            trial_after: real(value(args, "--after"), 1.0)
+            reload: args.contains("--reload")
+            settings: move settings
+            outlet: real(value(args, "--outlet"), if fake { 0.0 } else { 9232.0 }).to_u32()
+            // A trial leaves the real app's token alone. `prise.json` (outlet) is an on-disk name, kept in French.
+            outlet_file: if fake { "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/yada-prise.json" } else { "$data/prise.json" }
+        }
+        if !options.trial.is_empty() { yada.system.Native.headless() }
+        if !wav.is_empty() {
+            options.trial_s = yada.engine.trial.connect(wav)
+            if options.trial_s == 0.0 {
+                yada.bridge.log("unreadable WAV: $wav")
+                return 2
+            }
+        }
+        // `modeles` is the on-disk folder name, kept in French.
+        launch(options, fake, fake_engine, "$home/Library/Caches/yada/modeles")
+    }
+}
+
+/// Engine in its own thread, interface in the main thread.
+priv fn launch(o: Options, fake: bool, fake_engine: bool, models: str) -> u8 needs { ui.WindowHost, std.tasks.Tasks, yada.canvas.Native, yada.bridge.Thread, yada.bridge.Panel, yada.engine.Native, yada.system.Native, yada.outlet.Native, std.sys.Fs } {
+    let cmds = std.sync.Channel.new<yada.contracts.EngineCmd>(0)
+    let evts = std.sync.Channel.new<yada.contracts.Reply>(0)
+    let code = scope {
+        let voice = evts.sink()
+        let job = fork { if fake_engine { yada.engine.fake.run(cmds, voice) } else { yada.engine.run(cmds, voice, models) } }
+        let c = if !o.trial.is_empty() { provide { yada.system.Headless } { run_loop(o, cmds, evts) } } else if fake { provide { yada.system.Fake } { run_loop(o, cmds, evts) } } else { provide { yada.system.Real } { run_loop(o, cmds, evts) } }
+        let _ = cmds.try_send(.Quit)
+        std.tasks.Task.join_ok(move job)
+        std.sync.Sink.release(move voice)
+        c
+    }
+    std.sync.Channel.release(move cmds)
+    std.sync.Channel.release(move evts)
+    code
+}

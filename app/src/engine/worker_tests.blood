@@ -1,0 +1,514 @@
+/// The worker without a mic or models: read its effects and answer in place of the models.
+namespace yada.engine.worker
+
+struct Bench {
+    o: Worker
+    t: f64 = 0.0
+    /// What the final model has received and the test has not read yet.
+    arrivals: Vec<FinalMsg> = []
+    said: Vec<yada.contracts.EngineEvt> = []
+    /// Highest cancelled token.
+    cancelled: u64 = 0
+    loads: u64 = 0
+    unloaded: u64 = 0
+    mic_closed: u64 = 0
+    chunk: u64 = 0
+    preview: str = ""
+    cuts: Vec<u64> = []
+}
+
+priv fn bench(prefix: str) -> Bench {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.start(prefix, 0.0)
+    b.pump()
+    b.give(.PreviewLoaded { batch: 1, error: "" })
+    b.give(.FinalLoaded { batch: 1, error: "" })
+    b
+}
+
+/// Files the effects; answers cuts the way the real preview model does.
+priv fn Bench.pump(mut b: Bench) {
+    while !b.o.effects.is_empty() {
+        for e in std.mem.take(mut b.o.effects) {
+            match e {
+                .Say { e: x } => b.said.push(x.clone())
+                .Cancel { token } => { b.cancelled = std.num.max(b.cancelled, token) }
+                .CloseMic => { b.mic_closed += 1 }
+                .Final { m } => match m {
+                    .Load { .. } => { b.loads += 1 }
+                    .Unload => { b.unloaded += 1 }
+                    _ => b.arrivals.push(m.clone())
+                }
+                .Preview { m } => if m is .CutText { generation, chunk, .. } {
+                    let received = b.o.d.sent
+                    b.cuts.push(chunk)
+                    b.chunk = chunk + 1
+                    let end = std.mem.take(mut b.preview)
+                    b.o.process(.Preview { generation: generation, chunk: chunk, received: received, text: move end }, b.t)
+                    b.o.process(.Preview { generation: generation, chunk: chunk + 1, received: received, text: "" }, b.t)
+                }
+            }
+        }
+    }
+}
+
+priv fn Bench.give(mut b: Bench, move m: Msg) {
+    b.o.process(move m, b.t)
+    b.pump()
+}
+
+/// Speaks or stays silent for `s` seconds; `preview`: what the preview model makes of it, "" for nothing
+/// new.
+priv fn Bench.audio(mut b: Bench, speaks: bool, s: f64, preview: str) {
+    let pcm = yada.engine.segments.signal(speaks, s)
+    let i: u64 = 0
+    while i < pcm.len() && b.o.dictated() {
+        let j = std.num.min(i + 640, pcm.len())
+        let g = b.o.generation
+        b.t += 0.04
+        b.give(.Audio { generation: g, pcm: std.slice.to_vec(pcm.view_of()[i..j]) })
+        if !preview.is_empty() { b.preview = preview.clone() }
+        let received = b.o.d.sent
+        let chunk = b.chunk
+        let text = b.preview.clone()
+        b.give(.Preview { generation: g, chunk: chunk, received: received, text: move text })
+        i = j
+    }
+}
+
+/// A pass received: (number, samples, draft).
+priv fn pass(m: FinalMsg) -> (u64, u64, str) { if m is .Pass { pass: p, job, .. } { (p, job.pcm.len(), job.draft.clone()) } else { (0, 0, "not a pass") } }
+/// A block received: (number, samples, draft).
+priv fn block(m: FinalMsg) -> (u64, u64, str) { if m is .Block { block: n, job, .. } { (n, job.pcm.len(), job.draft.clone()) } else { (99, 0, "not a block") } }
+
+priv fn Bench.read(mut b: Bench) -> Vec<FinalMsg> { std.mem.take(mut b.arrivals) }
+
+priv fn Bench.pass_ok(mut b: Bench, id: u64, text: str) { b.give(.PassDone { generation: b.o.generation, pass: id, res: .Ok(text.clone()) }) }
+priv fn Bench.block_ok(mut b: Bench, id: u64, text: str) { b.give(.BlockDone { generation: b.o.generation, block: id, res: .Ok(text.clone()) }) }
+
+/// Latest text sent to the interface, "stable | tentative".
+priv fn Bench.seen(b: Bench) -> str {
+    let r: str = "nothing"
+    for e in b.said { if e is .Transcription { stable, tentative } { r = "$stable | $tentative" } }
+    r
+}
+
+/// The end of dictation received: "stopped: …", "validated: …", "" if there is none.
+priv fn Bench.end(b: Bench) -> str {
+    let r: str = ""
+    for e in b.said {
+        if e is .Stopped { text, .. } { r = "stopped: $text" }
+        if e is .Validated { text, .. } { r = "validated: $text" }
+    }
+    r
+}
+
+priv fn Bench.errors(b: Bench) -> Vec<str> {
+    let r: Vec<str> = []
+    for e in b.said { if e is .Error { message } | .Failure { message } { r.push(message.clone()) } }
+    r
+}
+
+test "worker: live re-polishing, then an end without waiting" {
+    let b = bench("")
+    b.audio(true, 6.0, "on va voir exposition")
+    b.audio(false, 0.40, "")
+    assert b.read().is_empty()
+    b.audio(false, 0.08, "")
+    let m = b.read()
+    assert m.len() == 1
+    assert b.cuts == [0]
+    let (id1, n1, draft) = pass(m[0])
+    assert draft == "on va voir exposition"
+    assert n1 >= 103200
+    // Speech resumes during the pass: it is not cancelled.
+    b.audio(true, 7.0, "à la maison félix")
+    assert b.cancelled == 0
+    b.pass_ok(id1, "On va voir l'exposition.")
+    assert b.seen() == "On va voir l'exposition. | à la maison félix"
+    b.audio(false, 0.5, "")
+    let m2 = b.read()
+    assert m2.len() == 1
+    assert b.cuts == [0, 1]
+    let (id2, n2, _) = pass(m2[0])
+    assert n2 > n1 && n2 < 480000
+    // Only one pass per silence.
+    b.audio(false, 0.5, "")
+    assert b.read().is_empty()
+    b.pass_ok(id2, "On va voir l'exposition à la maison Félix.")
+    assert b.seen() == "On va voir l'exposition à la maison Félix. | "
+    b.give(.Cmd { c: .Stop })
+    assert b.read().is_empty()
+    assert b.end() == "stopped: On va voir l'exposition à la maison Félix."
+    assert b.mic_closed == 1
+}
+
+test "worker: a stale return is ignored" {
+    let b = bench("")
+    b.audio(true, 2.0, "un")
+    b.audio(false, 0.5, "")
+    b.audio(true, 2.0, "deux")
+    b.audio(false, 0.5, "")
+    let m = b.read()
+    assert m.len() == 2
+    let (id1, n1, _) = pass(m[0])
+    let (id2, n2, _) = pass(m[1])
+    assert b.cancelled == id1 && id2 > id1
+    assert n2 > n1
+    b.pass_ok(id1, "Un.")
+    assert b.seen() == " | un deux"
+    b.pass_ok(id2, "Un, trois.")
+    assert b.seen() == "Un, trois. | "
+    b.pass_ok(id1, "Très vieux.")
+    assert b.seen() == "Un, trois. | "
+    b.give(.Cmd { c: .Stop })
+    assert b.read().is_empty()
+    assert b.end() == "stopped: Un, 3."
+}
+
+test "worker: “valide” is sent without waiting" {
+    let b = bench("")
+    b.audio(true, 1.5, "c'est parfait valide")
+    b.audio(false, 0.3, "")
+    let m = b.read()
+    assert m.len() == 1
+    b.pass_ok(pass(m[0]).0, "C'est parfait, valide.")
+    assert b.seen() == "C'est parfait, valide. | "
+    assert b.end() == ""
+    b.audio(false, 1.0, "")
+    assert b.read().is_empty()
+    assert b.end() == "validated: C'est parfait"
+    assert b.said.contains(.Finalizing { word: .Some(.Validated) })
+}
+
+test "worker: an end word in mid-sentence ends nothing" {
+    let b = bench("")
+    b.audio(true, 1.5, "il a grillé le stop")
+    b.audio(false, 0.3, "")
+    b.pass_ok(pass(b.read()[0]).0, "Il a grillé le stop.")
+    b.audio(true, 1.5, "à lyon hier")
+    assert b.end() == ""
+    b.audio(false, 0.5, "")
+    b.pass_ok(pass(b.read()[0]).0, "Il a grillé le stop à Lyon hier.")
+    assert b.seen() == "Il a grillé le stop à Lyon hier. | "
+    b.audio(false, 1.0, "")
+    assert b.end() == ""
+    b.give(.Cmd { c: .Stop })
+    assert b.end() == "stopped: Il a grillé le stop à Lyon hier."
+}
+
+test "worker: the pass in flight becomes the final text" {
+    let b = bench("")
+    b.audio(true, 2.0, "un essai")
+    b.audio(false, 0.5, "")
+    let id = pass(b.read()[0]).0
+    b.give(.Cmd { c: .Stop })
+    assert b.read().is_empty()
+    assert b.end() == ""
+    assert b.cancelled == 0
+    b.pass_ok(id, "Un essai.")
+    assert b.end() == "stopped: Un essai."
+}
+
+test "worker: the promoted pass fails, a real job is launched" {
+    let b = bench("")
+    b.audio(true, 2.0, "un essai")
+    b.audio(false, 0.5, "")
+    let id = pass(b.read()[0]).0
+    b.give(.Cmd { c: .Stop })
+    b.give(.PassDone { generation: 1, pass: id, res: .Err("boom") })
+    let (n, _, draft) = block(b.read()[0])
+    assert draft == "un essai"
+    assert b.end() == ""
+    b.block_ok(n, "Un essai.")
+    assert b.end() == "stopped: Un essai."
+}
+
+test "worker: stop in the middle of speech" {
+    let b = bench("")
+    b.audio(true, 2.0, "je disais")
+    b.audio(false, 0.5, "")
+    let id = pass(b.read()[0]).0
+    b.audio(true, 1.0, "que c'est bien")
+    assert b.cancelled == 0
+    b.give(.Cmd { c: .Stop })
+    assert b.cancelled == id
+    b.give(.PassDone { generation: 1, pass: id, res: .Err("cancelled") })
+    let m = b.read()
+    assert m.len() == 1
+    let (n, size, draft) = block(m[0])
+    assert draft == "je disais que c'est bien"
+    assert size >= 54400
+    b.block_ok(n, "Je disais que c'est bien.")
+    assert b.end() == "stopped: Je disais que c'est bien."
+}
+
+test "worker: a block closes under 30 s, the next one continues" {
+    let b = bench("")
+    b.audio(true, 22.5, "un très long premier bloc")
+    b.audio(false, 0.48, "")
+    // The pause is about to close the block: no throwaway pass just before.
+    assert b.read().is_empty()
+    b.audio(false, 0.16, "")
+    let m = b.read()
+    assert m.len() == 1
+    let (n, size, draft) = block(m[0])
+    assert n == 0
+    assert draft == "un très long premier bloc"
+    assert size < 480000
+    b.block_ok(0, "Un très long premier bloc.")
+    b.audio(true, 3.0, "et voici le second bloc")
+    b.audio(false, 0.5, "")
+    let m2 = b.read()
+    assert m2.len() == 1
+    b.pass_ok(pass(m2[0]).0, "Et voici le second bloc.")
+    assert b.seen() == "Un très long premier bloc. Et voici le second bloc. | "
+    b.give(.Cmd { c: .Stop })
+    assert b.read().is_empty()
+    assert b.end() == "stopped: Un très long premier bloc. Et voici le second bloc."
+}
+
+test "worker: just below and just at the minimum duration, the text always leaves during the pause" {
+    // The pause closes the block from 22 s of speech on; below that, a pass is launched. Never
+    // neither: the final text would then wait for the stop.
+    for speech in [21.72f64, 21.8, 21.88, 21.96, 22.0, 22.08] {
+        let b = bench("")
+        b.audio(true, speech, "un long bloc")
+        b.audio(false, 0.68, "")
+        let m = b.read()
+        assert m.len() == 1
+        assert if speech < 22.0 { m[0] is .Pass { .. } } else { m[0] is .Block { .. } }
+    }
+}
+
+test "worker: a soft voice below the threshold is never lost" {
+    let b = bench("")
+    b.audio(false, 3.0, "je parle doucement à la fin")
+    b.give(.Cmd { c: .Stop })
+    let m = b.read()
+    assert m.len() == 1
+    let (n, _, draft) = block(m[0])
+    assert draft == "je parle doucement à la fin"
+    b.block_ok(n, "Je parle doucement à la fin.")
+    assert b.end() == "stopped: Je parle doucement à la fin."
+}
+
+test "worker: the pass is stale if the preview advances without voice" {
+    let b = bench("")
+    b.audio(true, 2.0, "je pense")
+    b.audio(false, 0.5, "")
+    b.pass_ok(pass(b.read()[0]).0, "Je pense.")
+    b.audio(false, 0.08, "que la suite compte aussi")
+    b.give(.Cmd { c: .Stop })
+    let m = b.read()
+    assert m.len() == 1
+    let (n, _, draft) = block(m[0])
+    assert draft == "Je pense. que la suite compte aussi"
+    b.block_ok(n, "Je pense que la suite compte aussi.")
+    assert b.end() == "stopped: Je pense que la suite compte aussi."
+}
+
+test "worker: cancelling frees the final model and silences the dictation" {
+    let b = bench("")
+    b.audio(true, 2.0, "un")
+    b.audio(false, 0.5, "")
+    let id = pass(b.read()[0]).0
+    b.give(.Cmd { c: .Cancel })
+    assert b.cancelled >= id
+    assert !b.o.dictated()
+    assert b.mic_closed == 1
+    let before = b.said.len()
+    b.pass_ok(id, "Un.")
+    b.give(.Preview { generation: 1, chunk: 1, received: 99999, text: "un reste" })
+    b.give(.Audio { generation: 1, pcm: yada.engine.segments.signal(true, 0.04) })
+    b.give(.Cmd { c: .Stop })
+    assert b.said.len() == before
+    // Earlier replies do not affect the next dictation.
+    b.o.start("", 9.0)
+    b.pump()
+    b.give(.PassDone { generation: 1, pass: id, res: .Ok("Un.") })
+    assert b.seen() == " | "
+    b.chunk = 0
+    b.preview = ""
+    b.audio(true, 2.0, "deux")
+    b.audio(false, 0.5, "")
+    let next = pass(b.read()[0]).0
+    assert next > b.cancelled
+    b.pass_ok(next, "Deux.")
+    b.give(.Cmd { c: .Stop })
+    assert b.end() == "stopped: 2."
+}
+
+test "worker: a resume keeps the earlier text at the front" {
+    let b = bench("Texte déjà dicté. ")
+    assert b.seen() == "Texte déjà dicté. | "
+    b.audio(true, 2.0, "vingt cinq tests stop")
+    assert b.seen() == "Texte déjà dicté. | vingt cinq tests stop"
+    b.audio(false, 0.3, "")
+    b.pass_ok(pass(b.read()[0]).0, "25 tests, stop.")
+    b.audio(false, 1.0, "")
+    assert b.end() == "stopped: Texte déjà dicté. 25 tests"
+}
+
+test "worker: the models unload after five minutes" {
+    let b = bench("")
+    assert b.loads == 1
+    assert b.said.contains(.Models { state: .Ready, detail: "" })
+    assert b.o.idle(1000.0) == .None
+    b.audio(true, 1.0, "un")
+    b.give(.Cmd { c: .Cancel })
+    assert b.o.idle(b.t + 100.0) == .Some(200.0)
+    b.o.check_inactivity(b.t + 299.0)
+    b.pump()
+    assert b.unloaded == 0
+    b.o.check_inactivity(b.t + 300.5)
+    b.pump()
+    assert b.unloaded == 1
+    assert b.said.contains(.Models { state: .Unloaded, detail: "" })
+    assert b.o.idle(b.t + 400.0) == .None
+    b.o.start("", b.t + 400.0)
+    b.pump()
+    assert b.loads == 2
+}
+
+test "worker: without a mic or a model, stopping returns the earlier text" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.refuse("Déjà là.", "Micro indisponible", "")
+    b.pump()
+    assert b.errors() == ["Micro indisponible"]
+    b.give(.Cmd { c: .Stop })
+    assert b.end() == "stopped: Déjà là."
+    let n = b.said.len()
+    b.give(.Cmd { c: .Stop })
+    assert b.said.len() == n
+}
+
+test "worker: unreadable preview, the dictation stops and can be restarted" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.start("", 0.0)
+    b.give(.PreviewLoaded { batch: 1, error: "damaged file" })
+    assert b.said.contains(.Models { state: .Error, detail: "damaged file" })
+    assert b.errors().len() == 1
+    assert !b.o.dictated()
+    assert b.mic_closed == 1
+    assert b.unloaded == 1
+    b.give(.Cmd { c: .Stop })
+    assert b.end() == "stopped: "
+    b.o.start("", 1.0)
+    b.pump()
+    assert b.loads == 2
+}
+
+test "worker: unreadable preview after the stop, the interface does not wait" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.start("Déjà là.", 0.0)
+    b.pump()
+    b.give(.Audio { generation: 1, pcm: yada.engine.segments.signal(true, 1.0) })
+    b.give(.Cmd { c: .Stop })
+    assert b.end() == ""
+    b.give(.PreviewLoaded { batch: 1, error: "damaged file" })
+    assert b.end() == "stopped: Déjà là."
+}
+
+test "worker: unreadable final model, the dictation keeps the preview" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.start("", 0.0)
+    b.pump()
+    b.give(.PreviewLoaded { batch: 1, error: "" })
+    b.audio(true, 1.0, "vingt cinq tests")
+    b.give(.FinalLoaded { batch: 1, error: "damaged file" })
+    assert b.o.dictated()
+    b.audio(false, 0.6, "")
+    assert b.read().is_empty()
+    b.give(.Cmd { c: .Stop })
+    assert b.end() == "stopped: 25 tests"
+    assert b.unloaded == 1
+}
+
+priv fn Bench.models(b: Bench) -> Vec<(yada.contracts.ModelsState, str)> {
+    let r: Vec<(yada.contracts.ModelsState, str)> = []
+    for e in b.said { if e is .Models { state, detail } { r.push((state, detail.clone())) } }
+    r
+}
+
+test "worker: the preview announces itself ready and speaks without waiting for the final model" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.start("", 0.0)
+    b.pump()
+    b.give(.PreviewLoaded { batch: 1, error: "" })
+    b.audio(true, 1.0, "bonjour à tous")
+    assert b.seen() == " | bonjour à tous"
+    assert b.models() == [(.Loading, ""), (.Loading, yada.session.PREVIEW_READY)]
+    b.give(.FinalLoaded { batch: 1, error: "" })
+    assert b.models().len() == 3
+}
+
+test "worker: final model too slow to load, the preview's text will do" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.start("", 0.0)
+    b.pump()
+    b.give(.PreviewLoaded { batch: 1, error: "" })
+    b.audio(true, 1.0, "bonjour à tous")
+    assert b.o.idle(b.t).is_none()
+    b.give(.Cmd { c: .Stop })
+    assert b.end().is_empty()
+    assert (b.o.idle(b.t) ?? 0.0) == FINAL_MAX_S
+    b.t += FINAL_MAX_S - 0.1
+    b.o.check_inactivity(b.t)
+    b.pump()
+    assert b.end().is_empty()
+    b.t += 0.2
+    b.o.check_inactivity(b.t)
+    b.pump()
+    assert b.end() == "stopped: bonjour à tous"
+    // The models stay: the final model will serve the next dictation.
+    assert b.unloaded == 0 && b.cancelled > 0
+    b.give(.FinalLoaded { batch: 1, error: "" })
+    assert b.models()[b.models().len() - 1].0 is .Ready
+}
+
+priv fn Bench.speech_count(b: Bench) -> u64 {
+    let n: u64 = 0
+    for e in b.said { if e is .Speech { n += 1 } }
+    n
+}
+
+test "worker: voice is announced only once, before any text, and not for a click" {
+    let b = bench("")
+    b.audio(false, 0.4, "")
+    for _ in 0..4 {
+        b.audio(true, 0.06, "")
+        b.audio(false, 0.4, "")
+    }
+    assert b.speech_count() == 0
+    b.audio(true, 0.16, "")
+    assert b.speech_count() == 1
+    b.audio(false, 0.4, "")
+    b.audio(true, 0.5, "bonjour")
+    assert b.speech_count() == 1
+}
+
+test "worker: dictation from another app, ended by silence, “stop” is just a word" {
+    let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.end = yada.contracts.EndRule { words: false, silence_s: 1.6, wait_s: 8.0 }
+    b.o.start("", 0.0)
+    b.pump()
+    b.give(.PreviewLoaded { batch: 1, error: "" })
+    b.give(.FinalLoaded { batch: 1, error: "" })
+    b.audio(true, 1.0, "la musique stop")
+    b.audio(false, 1.4, "")
+    assert b.mic_closed == 0
+    b.audio(false, 0.4, "")
+    assert b.mic_closed == 1
+    for m in b.read() { if m is .Block { block, .. } { b.block_ok(block, "La musique stop.") } else if m is .Pass { pass: p, .. } { b.pass_ok(p, "La musique stop.") } }
+    assert b.end() == "stopped: La musique stop."
+}
+
+test "worker: nobody speaks, a dictation from another app returns an empty text" {
+    let b = bench("")
+    b.o.end = yada.contracts.EndRule { words: false, silence_s: 1.2, wait_s: 3.0 }
+    b.audio(false, 3.2, "")
+    assert b.mic_closed == 1
+    assert b.said[b.said.len() - 1] is .Stopped { .. }
+    assert b.end() == "stopped: "
+}

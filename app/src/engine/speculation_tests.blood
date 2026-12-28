@@ -1,0 +1,114 @@
+/// Life of a pass: launch, return, promotion, cancellation.
+namespace yada.engine.speculation
+
+priv fn job() -> Job { Job { pcm: Vec.filled<f32>(16000, 0.1), draft: "bonjour stop" } }
+
+priv fn view(duration_s: f64, silence_s: f64, end_word: bool, voice: u64, nothing_after: bool) -> Pane {
+    Pane { duration_s: duration_s, silence_s: silence_s, end_word: end_word, voice: voice, nothing_after: nothing_after }
+}
+
+test "speculation: launches on a silence" {
+    let s = Speculator.new(0)
+    assert !s.should_launch(view(2.0, 0.44, false, 10, true))
+    assert s.should_launch(view(2.0, 0.45, false, 10, true))
+    // No speech, too little audio, or a block this pause is about to close: nothing.
+    assert !s.should_launch(Pane { speech: false, ..view(2.0, 1.0, false, 10, true) })
+    assert !s.should_launch(view(0.29, 1.0, false, 10, true))
+    assert !s.should_launch(Pane { closed: true, ..view(22.5, 0.45, false, 10, true) })
+    assert !s.should_launch(Pane { closed: true, ..view(22.5, 0.45, true, 10, true) })
+}
+
+test "speculation: launches earlier on an end word" {
+    let s = Speculator.new(0)
+    assert !s.should_launch(view(2.0, 0.24, true, 10, true))
+    assert s.should_launch(view(2.0, 0.25, true, 10, true))
+    assert !s.should_launch(view(2.0, 0.25, false, 10, true))
+}
+
+test "speculation: only one per silence, another after speech" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 10)
+    assert s.state is .InFlight { .. }
+    assert s.cut() == .Some(0)
+    assert !s.should_launch(view(2.0, 1.0, true, 10, true))
+    assert s.result(a, .Ok("Bonjour.")) == Back.Live { cut: 0, text: "Bonjour." }
+    assert s.state is .Ready { .. }
+    assert s.cancelled.is_empty()
+    assert !s.should_launch(view(2.0, 1.0, true, 10, true))
+    assert s.should_launch(view(6.0, 0.45, false, 25, false))
+    // Soft voice, without a voice frame: an advancing preview is enough.
+    assert s.should_launch(view(6.0, 0.45, false, 10, false))
+}
+
+test "speculation: resumed speech does not cancel, the next pass replaces" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 10)
+    assert s.should_launch(view(8.0, 0.45, false, 20, false))
+    assert s.cancelled.is_empty()
+    let b = s.launch(1, 20)
+    assert a != b
+    assert s.cancelled == [a]
+    assert s.result(a, .Ok("Périmé.")) == Back.Nothing
+    assert s.result(b, .Ok("Complet.")) == Back.Live { cut: 1, text: "Complet." }
+}
+
+test "speculation: the returned text serves as the final text" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 42)
+    let _ = s.result(a, .Ok("Bonjour, stop."))
+    assert s.finish(42, true, 3, job()) == End.Ready { text: "Bonjour, stop." }
+    assert s.cancelled.is_empty()
+    assert s.state is .Idle
+}
+
+test "speculation: in flight at the end, it is promoted and never cancelled" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 7)
+    assert s.finish(7, true, 5, job()) == End.Waiting
+    s.invalidate()
+    assert s.state is .Promoted { .. }
+    assert s.cancelled.is_empty()
+    assert s.result(a, .Ok("Texte.")) == Back.Promoted { block: 5, res: .Ok("Texte."), backup: job() }
+    assert s.state is .Idle
+}
+
+test "speculation: promoted then failed, it returns what is needed to start over" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 7)
+    assert s.finish(7, true, 5, job()) == End.Waiting
+    assert s.result(a, .Err("boom")) == Back.Promoted { block: 5, res: .Err("boom"), backup: job() }
+}
+
+test "speculation: finishing after new speech cancels and relaunches" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 10)
+    assert s.finish(12, false, 2, job()) == End.Relaunch { job: job() }
+    assert s.cancelled == [a]
+    assert s.result(a, .Err("cancelled")) == Back.Nothing
+}
+
+test "speculation: stale if the preview advances without a voice frame" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 10)
+    let _ = s.result(a, .Ok("Je pense."))
+    assert s.finish(10, false, 0, job()) == End.Relaunch { job: job() }
+}
+
+test "speculation: cancelled when the block closes" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 10)
+    s.invalidate()
+    assert s.cancelled == [a]
+    assert s.state is .Idle
+    assert s.result(a, .Ok("trop tard")) == Back.Nothing
+    assert s.finish(10, true, 1, job()) == End.Relaunch { job: job() }
+}
+
+test "speculation: failed or absent, a real job is launched" {
+    let s = Speculator.new(0)
+    let a = s.launch(0, 3)
+    assert s.result(a, .Err("error")) == Back.Nothing
+    assert s.finish(3, true, 0, job()) == End.Relaunch { job: job() }
+    let v = Speculator.new(0)
+    assert v.finish(0, true, 0, job()) == End.Relaunch { job: job() }
+}

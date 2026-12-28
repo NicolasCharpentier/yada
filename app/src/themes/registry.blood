@@ -1,0 +1,132 @@
+/// Theme registry. Each theme is a folder `src/themes/<id>/` with a file `<id>.blood` (namespace
+/// `yada.themes.<id>`) and its `*.metal` shaders, and provides the functions called here, with these exact
+/// signatures. Two colors of the same design share a folder (`topaze`).
+namespace yada.themes
+
+@derive(Copy, Eq, Show)
+pub enum Theme { Base, Gallium }
+
+/// Theme used when there is no option and no saved choice.
+pub const FALLBACK: Theme = .Gallium
+
+/// The ones offered in the menu and remembered. With a single one, the menu section disappears.
+/// The others can still be launched with `--theme`.
+pub fn selectable() -> Vec<Theme> { [Theme.Gallium] }
+
+pub fn all() -> Vec<Theme> { [Theme.Base, Theme.Gallium] }
+
+/// Id: folder name, shader prefix, value of `--theme`.
+pub fn Theme.id(t: Theme) -> str {
+    match t {
+        .Base => "base"
+        .Gallium => "gallium"
+    }
+}
+
+/// Name in the menu.
+pub fn Theme.name(t: Theme) -> str {
+    match t {
+        .Base => "Base (example)"
+        .Gallium => "Gallium"
+    }
+}
+
+pub fn from_id(id: str) -> Option<Theme> {
+    for t in all() { if t.id() == id { return .Some(t) } }
+    .None
+}
+
+/// Typography and column; constant for a theme.
+pub fn Theme.layout(t: Theme) -> yada.contracts.Layout {
+    match t {
+        .Base => yada.themes.base.layout()
+        .Gallium => yada.themes.gallium.layout()
+    }
+}
+
+/// Durations of the gestures; constant for a theme.
+pub fn Theme.cadence(t: Theme) -> yada.contracts.Cadence {
+    match t {
+        .Base => yada.themes.base.cadence()
+        .Gallium => yada.themes.gallium.cadence()
+    }
+}
+
+/// Draws the overlay in all its states (`e.phase`, `e.loading_message()`, `e.error`).
+/// The canvas is empty and its globals are filled in.
+pub fn Theme.draw(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    match th {
+        .Base => yada.themes.base.draw(e, mut t)
+        .Gallium => yada.themes.gallium.draw(e, mut t)
+    }
+}
+
+/// Draws the permissions screen (`e.permissions`).
+pub fn Theme.draw_permissions(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    match th {
+        .Base => yada.themes.base.draw_permissions(e, mut t)
+        .Gallium => yada.themes.gallium.draw_permissions(e, mut t)
+    }
+}
+
+/// Draws the settings window. Returns false while the theme has none.
+pub fn Theme.draw_config(th: Theme, c: yada.config.Pane, mut t: yada.canvas.Canvas) -> bool needs { yada.canvas.Native } {
+    match th {
+        .Gallium => {
+            yada.themes.gallium.config.draw(c, mut t)
+            true
+        }
+        _ => false
+    }
+}
+
+/// Clickable zones in editing, up to date with what is drawn.
+pub fn Theme.zones(th: Theme, e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Native } {
+    match th {
+        .Base => yada.themes.base.zones(e)
+        .Gallium => yada.themes.gallium.zones(e)
+    }
+}
+
+pub fn Theme.permissions_zones(th: Theme, e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } {
+    match th {
+        .Base => yada.themes.base.permissions_zones(e)
+        .Gallium => yada.themes.gallium.permissions_zones(e)
+    }
+}
+
+/// Optional Blood view (widgets, `frost`, `canvas`), full window. It shows where the theme calls
+/// `Canvas.interface`, or under the canvas if it does not. Purely visual: keyboard and mouse are handled by
+/// the core.
+pub fn Theme.interface(th: Theme, e: yada.state.State, mut v: ui.View<yada.Msg>) {
+    match th {
+        .Base => yada.themes.base.interface(e, mut v)
+        .Gallium => yada.themes.gallium.interface(e, mut v)
+    }
+}
+
+/// Everything the state machine needs to know about the theme at this instant.
+pub fn Theme.setting(th: Theme, e: yada.state.State) -> yada.session.Setting needs { yada.canvas.Native } {
+    let r = yada.session.Setting { layout: th.layout(), cadence: th.cadence() }
+    if e.view is .Permissions { r.permissions_zones = th.permissions_zones(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
+    r
+}
+
+/// One complete frame in `t`.
+pub fn Theme.paint(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    t.begin(e.l, e.h, e.globals(th.cadence()))
+    th.show(e, mut t)
+}
+
+/// What the current view shows, on top of what is already in `t`.
+pub fn Theme.show(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    match e.view {
+        .Nothing => {}
+        .Dictation => {
+            // Dictation started from the permissions screen: that one finishes withdrawing underneath.
+            if e.permissions.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_permissions(e, mut t) } }
+            th.draw(e, mut t)
+        }
+        .Permissions => th.draw_permissions(e, mut t)
+    }
+}

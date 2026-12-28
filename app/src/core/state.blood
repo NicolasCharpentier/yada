@@ -1,0 +1,688 @@
+/// The state of the overlay: everything a theme reads to draw. A frame depends only on this state and on
+/// `t`, so a capture is reproducible.
+namespace yada.state
+
+/// What the window shows.
+@derive(Copy, Eq, Show)
+pub enum Pane { Nothing, Dictation, Permissions }
+
+/// Permissions screen of the first launch.
+@derive(Copy, Eq, Show)
+pub struct Permissions {
+    pub mic: yada.contracts.Permission = .NotRequested
+    pub accessibility: bool = false
+    /// Keyboard choice, among `Permissions.actions`.
+    pub choice: yada.contracts.PermissionAction = .Mic
+    /// Button under the mouse.
+    pub hover: Option<yada.contracts.PermissionAction> = .None
+    pub opened_at: f64 = 0.0
+    /// Times when each permission was granted before the user's eyes.
+    pub mic_at: Option<f64> = .None
+    pub accessibility_at: Option<f64> = .None
+    /// Start of the withdrawal.
+    pub closed_at: Option<f64> = .None
+    /// Highlight of each choice (hovered, otherwise chosen with the keyboard), continuous `0..1`.
+    pub highlights: Highlights = Highlights {}
+}
+
+/// `mouse`: 1 when the mouse is what chooses.
+@derive(Copy, Eq, Show)
+pub struct Highlights { pub mic: yada.curves.Spring = yada.curves.Spring {}, pub accessibility: yada.curves.Spring = yada.curves.Spring {}, pub close: yada.curves.Spring = yada.curves.Spring {}, pub mouse: yada.curves.Spring = yada.curves.Spring {} }
+
+pub fn Highlights.animated(f: Highlights) -> bool { f.mic.animated() || f.accessibility.animated() || f.close.animated() || f.mouse.animated() }
+
+/// A syllable: the microphone level rises at once. `rank`: its number within the dictation.
+@derive(Copy, Eq, Show)
+pub struct Onset { pub a: f64, pub force: f32, pub rank: u64 }
+
+/// How long an onset stays in the state at least: a gesture it starts finishes before that.
+pub const ONSET_LIFE: f64 = 3.0
+
+/// A message in place of the text. It stays in the state while it fades out.
+@derive(Eq, Show)
+pub struct Message { pub text: str, pub error: bool, pub a: f64, pub end: Option<f64> = .None }
+
+/// Opacity of a message: it appears between `from` and `a` seconds, and fades out in `output`. A hint
+/// fades out twice as fast: the first words arrive in its place.
+pub fn Message.presence(m: Message, t: f64, from: f32, a: f32, output: f32) -> f32 {
+    let k = yada.curves.gentle(from, a, (t - m.a).to_f32())
+    if m.end is .Some(f) { k * (1.0 - yada.curves.gentle(0.0, output, (t - f).to_f32() * if m.error { 1.0 } else { 2.0 })) } else { k }
+}
+
+/// A change in the microphone level: at `t`, it is `level`, tends to `aim`, and its integral since the
+/// start of the dictation is `sum`.
+@derive(Copy, Eq, Show)
+pub struct Voice { pub t: f64, pub level: f32, pub aim: f32, pub sum: f32 }
+
+/// What can be chosen: the missing permissions, then Close.
+pub fn Permissions.actions(p: Permissions) -> Vec<yada.contracts.PermissionAction> {
+    let o: Vec<yada.contracts.PermissionAction> = []
+    if p.mic != yada.contracts.Permission.Granted { o.push(yada.contracts.PermissionAction.Mic) }
+    if !p.accessibility { o.push(yada.contracts.PermissionAction.Accessibility) }
+    o.push(yada.contracts.PermissionAction.Close)
+    o
+}
+
+/// Progress `0..1` of a permission granted before the user's eyes; 1 if it already was.
+pub fn grant(granted: bool, a: Option<f64>, t: f64, from: f32, end: f32) -> f32 {
+    if !granted { return 0.0 }
+    if a is .Some(d) { yada.curves.gentle(from, end, (t - d).to_f32()) } else { 1.0 }
+}
+
+/// Time when the last permission arrived.
+pub fn Permissions.all_at(p: Permissions) -> Option<f64> {
+    if p.mic_at is .Some(m) { return if p.accessibility_at is .Some(a) { .Some(std.f64.max(a, m)) } else { p.mic_at } }
+    p.accessibility_at
+}
+
+pub fn Permissions.all(p: Permissions) -> bool { p.accessibility && p.mic == yada.contracts.Permission.Granted }
+
+@derive(Eq, Show)
+pub struct State {
+    /// Clock of the frame, in seconds. All the dates below are on this clock.
+    pub t: f64 = 0.0
+    pub view: Pane = .Nothing
+    pub phase: yada.contracts.Phase = .Idle
+    /// Window size (the whole screen of the dictation) and room to leave at the bottom (Dock included).
+    pub l: f32 = 768.0
+    pub h: f32 = 432.0
+    pub bottom_margin: f32 = 40.0
+    /// macOS appearance: 0 light, 1 dark, continuous during a switch.
+    pub dark: f32 = 0.0
+    /// Where the text goes; `.None`: no field, it will be copied.
+    pub target: Option<yada.contracts.Target> = .None
+
+    // Dates of the steps, `.None` until they have happened.
+    pub appeared_at: f64 = 0.0
+    /// Entry into the current phase.
+    pub phase_at: f64 = 0.0
+    /// Voice heard (or word, message, error): the drop becomes a panel. The first word, which arrives
+    /// half a second later, finds it open.
+    pub opened_at: Option<f64> = .None
+    pub finalized_at: Option<f64> = .None
+    pub edited_at: Option<f64> = .None
+    /// Dictation resumed from editing: the action row withdraws.
+    pub edit_left_at: Option<f64> = .None
+    /// Successive entries into and exits from editing (entry, exit, entry…). The gestures of the action
+    /// row are derived from them by `edit_*`, which superimposes them: when interrupted, they start again
+    /// from their current place and velocity.
+    pub toggles: Vec<f64> = []
+    /// Same for finalizing (start, then dictation resumed).
+    pub finishes: Vec<f64> = []
+    /// Time when the editing field replaces the dictation words: once they have settled, or at the first
+    /// gesture.
+    pub field_at: Option<f64> = .None
+    /// Sending or copying.
+    pub sent_at: Option<f64> = .None
+
+    /// The models are not ready (audio is already being recorded).
+    pub loading: bool = false
+    /// `loading` has been true during this dictation.
+    pub loading_seen: bool = false
+    pub error: str = ""
+    /// Arrival of the displayed error; `.None` when there is none.
+    pub error_at: Option<f64> = .None
+
+    /// Current messages, including those fading out (loading, errors).
+    pub messages: Vec<Message> = []
+
+    /// Dated and placed words (see `yada.words.Word`).
+    pub words: Vec<yada.words.Word> = []
+    /// Forms fading out (word corrected, removed, wrapped to another line).
+    pub leaving: Vec<yada.words.Word> = []
+    /// The words have changed: they need placing again.
+    pub to_place: bool = false
+    /// The layout they are placed for.
+    pub layout: Option<yada.contracts.Layout> = .None
+    /// Resume: on the first placement, the words start from their place in the editor.
+    pub from_editor: bool = false
+    pub dictation_lines: u64 = 1
+    /// First visible line, continuous while scrolling.
+    pub scrolled: yada.curves.Spring = yada.curves.Spring {}
+    /// Number of lines of the panel, continuous.
+    pub lines: yada.curves.Spring = yada.curves.Spring { x: 1.0, target: 1.0 }
+    pub editor: yada.editing.Editor = yada.editing.Editor {}
+    /// Right edge of the text, line by line, and tip of the sentence (abscissa, line): new words push them.
+    pub widths: Vec<yada.curves.Spring> = []
+    pub tip: yada.curves.Spring = yada.curves.Spring {}
+    pub line_tip: yada.curves.Spring = yada.curves.Spring {}
+    /// Place of the cursor in the column, smoothed: for what surrounds it, not for the cursor itself.
+    pub caret_x: yada.curves.Spring = yada.curves.Spring {}
+    pub caret_line: yada.curves.Spring = yada.curves.Spring {}
+    /// 1 when some text is selected, 0 otherwise; and a kick at each keystroke.
+    pub chosen: yada.curves.Spring = yada.curves.Spring {}
+    pub keystroke: yada.curves.Spring = yada.curves.Spring {}
+    pub keystroke_at: f64 = 0.0
+
+    /// Smoothed microphone level, `0..1`.
+    pub level: f32 = 0.0
+    pub level_aim: f32 = 0.0
+    pub level_t: f64 = -100.0
+    pub level_received_at: f64 = -100.0
+    /// The level seen through an inertia (`INERTIA`), and its integral since the start of the dictation,
+    /// in seconds of full voice. It never goes back: enough to spin an object that the voice sets going.
+    pub momentum: f32 = 0.0
+    pub travel: f32 = 0.0
+    /// The last two seconds of voice: enough to follow it with a delay or with inertia, without any
+    /// memory in the theme (`voice_at`, `voice_spring`).
+    pub voice: Vec<Voice> = []
+    /// Recent onsets of the voice, dated: enough to start one gesture per syllable, and to delay it.
+    pub onsets: Vec<Onset> = []
+
+    /// Mouse in the window; negative: outside.
+    pub mouse_x: f32 = -1.0
+    pub mouse_y: f32 = -1.0
+    pub permissions: Permissions = Permissions {}
+}
+
+// ---- Readings useful to themes -------------------------------------------------------------
+
+/// Seconds since a date; negative if it has not happened.
+pub fn State.from(e: State, a: Option<f64>) -> f32 { if a is .Some(d) { (e.t - d).to_f32() } else { -1.0 } }
+
+/// Seconds in the current phase.
+pub fn State.age(e: State) -> f32 { (e.t - e.phase_at).to_f32() }
+
+/// The displayed text is the editor's (it stays so during the sending that follows).
+pub fn State.in_editing(e: State) -> bool { e.edited_at.is_some() && e.edit_left_at.is_none() }
+
+/// True when the panel must display `LOADING_MESSAGE`.
+pub fn State.loading_message(e: State) -> bool {
+    e.loading_seen && e.words.is_empty() && e.error.is_empty() && (e.phase is .Listening | .Dictation | .Finalizing)
+}
+
+pub const LOADING_MESSAGE: str = "Chargement… tu peux déjà parler"
+
+/// Distinct validation dates, from most recent to oldest (three at most): enough to run a glint at each
+/// validation.
+pub fn State.validations(e: State) -> Vec<f64> {
+    let o: Vec<f64> = []
+    for m in e.words {
+        if m.validated is .Some(d) { if !o.contains(d) { o.push(d) } }
+    }
+    o.reverse()
+    o.truncate(3)
+    o
+}
+
+/// Progress 0..1 of the switch to the error, over `duration` seconds; goes back to 0 once it is forgotten.
+pub fn State.in_error(e: State, duration: f32) -> f32 {
+    let k: f32 = 0.0
+    for m in e.messages {
+        if !m.error { continue }
+        k += yada.curves.gentle(0.0, duration, (e.t - m.a).to_f32())
+        if m.end is .Some(f) { k -= yada.curves.gentle(0.0, duration, (e.t - f).to_f32()) }
+    }
+    yada.curves.sat(k)
+}
+
+/// Presence of editing, `0..1`, between `from` and `a` seconds after each toggle.
+pub fn State.edit_eased(e: State, from: f32, a: f32) -> f32 { sum(e.toggles, e.t, from, a) }
+
+/// Like `edit_eased`, but the exit is immediate and takes `output` seconds. For what appears after a
+/// delay, yet must fade out as soon as editing is left.
+pub fn State.edit_held(e: State, from: f32, a: f32, output: f32) -> f32 {
+    let k: f32 = 0.0
+    for i in 0..e.toggles.len() {
+        if i % 2 == 1 { continue }
+        let v = yada.curves.gentle(from, a, (e.t - e.toggles[i]).to_f32())
+        if i + 1 < e.toggles.len() { v *= 1.0 - yada.curves.gentle(0.0, output, (e.t - e.toggles[i + 1]).to_f32()) }
+        k += v
+    }
+    yada.curves.sat(k)
+}
+
+/// Progress of finalizing, `0..1`; it stays at 1 in editing and goes back to 0 on resume.
+pub fn State.finish_eased(e: State, from: f32, a: f32) -> f32 { sum(e.finishes, e.t, from, a) }
+
+/// Progress of the departure (sending, copy, cancellation), `0..1` over `duration` seconds; 0 before.
+pub fn State.departure(e: State, duration: f32) -> f32 { if e.phase is .Sending | .Copied | .Cancellation { yada.curves.gentle(0.0, duration, e.age()) } else { 0.0 } }
+
+priv fn sum(dates: Vec<f64>, t: f64, from: f32, a: f32) -> f32 {
+    let k: f32 = 0.0
+    for i in 0..dates.len() { k += sign(i) * yada.curves.gentle(from, a, (t - dates[i]).to_f32()) }
+    yada.curves.sat(k)
+}
+
+/// Editing carried by a spring (it may exceed 1 or go below 0). `lateness` applies only to the entry: the
+/// exit is immediate.
+pub fn State.edit_spring(e: State, period: f32, zeta: f32, lateness: f32 = 0.0) -> f32 {
+    let k: f32 = 0.0
+    for i in 0..e.toggles.len() { k += sign(i) * yada.curves.spring((e.t - e.toggles[i]).to_f32() - if i % 2 == 0 { lateness } else { 0.0 }, period, zeta) }
+    k
+}
+
+/// Clock of the material, in seconds since it appeared: it slows down and stops within `brake` seconds on
+/// entering editing, and starts again the same way. A sending or a cancellation restarts it.
+pub fn State.clock(e: State, brake: f32) -> f32 {
+    let t = (e.t - e.appeared_at).to_f32()
+    let n = e.toggles.len()
+    for i in 0..n { t -= sign(i) * stop(e.t - e.toggles[i], brake) }
+    if n % 2 == 1 && (e.phase is .Sending | .Copied | .Cancellation) { t += stop(e.t - e.phase_at, brake) }
+    t
+}
+
+priv fn sign(i: u64) -> f32 { if i % 2 == 0 { 1.0 } else { -1.0 } }
+
+priv fn stop(s: f64, brake: f32) -> f32 {
+    let u = s.to_f32()
+    if u <= 0.0 { 0.0 } else if u < brake { u * u / (2.0 * brake) } else { u - brake * 0.5 }
+}
+
+/// Share of the editing field in the text shown: 0, the dictation words; 1, the field. The switch is
+/// invisible once the words have settled; an earlier gesture cross-fades it in 0.1 s.
+pub fn State.field(e: State) -> f32 {
+    if e.field_at is .Some(c) { if e.edited_at is .Some(d) { return if c - d >= POSE { 1.0 } else { yada.curves.gentle(0.0, 0.1, (e.t - c).to_f32()) } } }
+    0.0
+}
+
+/// Time the words of the final text take to settle.
+const POSE: f64 = 0.6
+
+/// Hover `0..1`, continuous: it rises over the first 6 points from the edge.
+pub fn State.hover(e: State, r: yada.canvas.Rect) -> f32 {
+    if !(e.phase is .Editing) || !r.holds(e.mouse_x, e.mouse_y) { return 0.0 }
+    let edge = std.f32.min(std.f32.min(e.mouse_x - r.x, r.x + r.l - e.mouse_x), std.f32.min(e.mouse_y - r.y, r.y + r.h - e.mouse_y))
+    yada.curves.gentle(0.0, 6.0, edge)
+}
+
+/// The text, as it currently stands.
+pub fn State.text(e: State) -> str {
+    if e.in_editing() { return e.editor.text.clone() }
+    let o: str = ""
+    for m in e.words {
+        if !o.is_empty() { o.push(" ") }
+        o.push(m.text)
+    }
+    o
+}
+
+/// The microphone level at time `t` within the last two seconds, and its integral since the start of the
+/// dictation: it never goes back, so a rotation can follow it.
+pub fn State.voice_at(e: State, t: f64) -> (f32, f32) {
+    let i = e.voice.len()
+    while i > 0 {
+        i -= 1
+        let v = e.voice[i]
+        if v.t > t { continue }
+        let dt = (t - v.t).to_f32()
+        let tau = if v.aim > v.level { ONSET } else { RELEASE }
+        let k = std.f32.exp(-dt / tau)
+        return (v.aim + (v.level - v.aim) * k, v.sum + v.aim * dt + (v.level - v.aim) * tau * (1.0 - k))
+    }
+    if e.voice.is_empty() { (0.0, 0.0) } else { (e.voice[0].level, e.voice[0].sum) }
+}
+
+/// A spring pulled by the voice, `lateness` seconds behind it: period and damping as in
+/// `yada.curves.spring`, of which it is the sum over each change of the target level.
+pub fn State.voice_spring(e: State, lateness: f32, period: f32, zeta: f32) -> f32 {
+    if e.voice.is_empty() { return 0.0 }
+    let o = e.voice[0].aim
+    for i in 1..e.voice.len() { o += (e.voice[i].aim - e.voice[i - 1].aim) * yada.curves.spring((e.t - e.voice[i].t).to_f32() - lateness, period, zeta) }
+    o
+}
+
+/// Values handed to every shader.
+pub fn State.globals(e: State, c: yada.contracts.Cadence) -> yada.canvas.Globals {
+    let opening = if e.opened_at.is_some() { yada.curves.gentle(0.0, 0.35, e.from(e.opened_at)) } else { 0.0 }
+    let duration = if e.phase is .Copied { c.copied } else { c.sending }
+    let g = yada.canvas.Globals {
+        time: (e.t - e.appeared_at).to_f32()
+        level: e.level
+        dark: e.dark
+        phase: e.phase.number()
+        age: e.age()
+        opening: opening
+        editing: e.edit_eased(0.0, 0.3)
+        sending: if e.sent_at.is_some() { yada.curves.sat(e.from(e.sent_at) / duration) } else { 0.0 }
+        finalizing: if e.finalized_at.is_some() { yada.curves.gentle(0.0, 1.0, e.from(e.finalized_at)) } else { 0.0 }
+    }
+    if e.target is .Some(k) {
+        g.target_x = k.x
+        g.target_y = k.y
+    }
+    g
+}
+
+// ---- Transitions (session and scenes) -------------------------------------------------------
+
+priv fn State.forget_error(mut e: State, t: f64) {
+    e.error = ""
+    e.error_at = .None
+    e.finish_messages(true, t)
+}
+
+priv fn State.finish_messages(mut e: State, error: bool, t: f64) {
+    for i in 0..e.messages.len() { if e.messages[i].error == error && e.messages[i].end.is_none() { e.messages[i].end = .Some(t) } }
+}
+
+priv fn State.write(mut e: State, stable: str, tentative: str, t: f64) {
+    e.words = yada.words.correct(std.mem.take(mut e.words), stable, tentative, t, mut e.leaving)
+    e.to_place = true
+}
+
+priv fn State.enter(mut e: State, p: yada.contracts.Phase, t: f64) {
+    e.phase = p
+    e.phase_at = t
+    e.t = t
+}
+
+/// New dictation, or resume if `prefix` is not empty.
+pub fn State.start(mut e: State, prefix: str, t: f64) {
+    let resume = !prefix.trim().is_empty()
+    // The permissions screen, if it was open, withdraws under the drop.
+    if e.view is .Permissions && e.permissions.closed_at.is_none() { e.permissions.closed_at = .Some(t) }
+    e.view = .Dictation
+    e.enter(if resume { yada.contracts.Phase.Dictation } else { yada.contracts.Phase.Listening }, t)
+    // Resume without edits: the words are already there, in place, and finish their gestures.
+    if !resume || !yada.words.same_ones(e.words, prefix) {
+        e.words = yada.words.from(prefix, t)
+        e.leaving.clear()
+        e.to_place = true
+        e.from_editor = resume
+    }
+    e.field_at = .None
+    e.forget_error(t)
+    e.finalized_at = .None
+    e.sent_at = .None
+    e.level_aim = 0.0
+    e.level_t = t
+    if !resume { e.voice.clear() }
+    e.note_voice(t)
+    if resume {
+        if e.opened_at.is_none() { e.opened_at = .Some(t - 2.0) }
+        if e.edited_at.is_some() { e.edit_left_at = .Some(t) }
+        if e.toggles.len() % 2 == 1 { e.toggles.push(t) }
+        if e.finishes.len() % 2 == 1 { e.finishes.push(t) }
+    } else {
+        e.level = 0.0
+        e.momentum = 0.0
+        e.travel = 0.0
+        e.onsets.clear()
+        e.messages.clear()
+        e.toggles.clear()
+        e.finishes.clear()
+        e.widths.clear()
+        e.tip.align(0.0, t)
+        e.line_tip.align(0.0, t)
+        e.chosen.align(0.0, t)
+        e.keystroke.align(0.0, t)
+        e.appeared_at = t
+        e.opened_at = .None
+        e.edited_at = .None
+        e.edit_left_at = .None
+        e.loading_seen = false
+        e.lines.align(1.0, t)
+        e.scrolled.align(0.0, t)
+        e.editor = yada.editing.Editor {}
+    }
+}
+
+pub fn State.say(mut e: State, stable: str, tentative: str, t: f64) {
+    if !(e.phase is .Listening | .Dictation | .Finalizing) { return }
+    e.forget_error(t)
+    e.write(stable, tentative, t)
+    if e.words.is_empty() { return }
+    if e.opened_at.is_none() { e.opened_at = .Some(t) }
+    if e.phase is .Listening { e.enter(yada.contracts.Phase.Dictation, t) }
+}
+
+pub fn State.hear(mut e: State, level: f32, t: f64) {
+    e.smooth_level(t)
+    e.level_aim = if std.f32.is_finite(level) { yada.curves.sat(level) } else { 0.0 }
+    e.level_received_at = t
+    e.note_voice(t)
+    // Only dated measurements count, not frames: same list at any frame rate.
+    let rises = e.level_aim - e.level
+    let der = if e.onsets.is_empty() { Onset { a: -100.0, force: 0.0, rank: 0 } } else { e.onsets[e.onsets.len() - 1] }
+    if rises > 0.12 && t - der.a > 0.15 {
+        e.onsets.retain { q => t - q.a < ONSET_LIFE }
+        e.onsets.push(Onset { a: t, force: yada.curves.sat(0.25 + rises + 0.4 * e.level_aim), rank: der.rank + 1 })
+    }
+}
+
+/// The voice starts: the panel opens without waiting for the first word.
+pub fn State.speak(mut e: State, t: f64) { if e.opened_at.is_none() { e.opened_at = .Some(t) } }
+
+pub fn State.report_signal(mut e: State, error: str, t: f64) {
+    if e.error != error {
+        e.error_at = .Some(t)
+        e.finish_messages(true, t)
+        if !error.is_empty() { e.messages.push(Message { text: error.clone(), error: true, a: t }) }
+    }
+    e.error = error.clone()
+    if e.opened_at.is_none() { e.opened_at = .Some(t) }
+}
+
+pub fn State.finalize(mut e: State, t: f64) {
+    e.enter(yada.contracts.Phase.Finalizing, t)
+    e.finalized_at = .Some(t)
+    if e.finishes.len() % 2 == 0 { e.finishes.push(t) }
+}
+
+pub fn State.edit(mut e: State, text: str, t: f64) {
+    e.forget_error(t)
+    e.write(text, "", t)
+    e.editor = yada.editing.Editor.new(text, t)
+    e.enter(yada.contracts.Phase.Editing, t)
+    if e.opened_at.is_none() { e.opened_at = .Some(t) }
+    e.edited_at = .Some(t)
+    e.edit_left_at = .None
+    e.field_at = .None
+    if e.toggles.len() % 2 == 0 { e.toggles.push(t) }
+}
+
+/// `text` goes to the target, or is copied on the spot.
+pub fn State.send(mut e: State, text: str, t: f64) {
+    e.forget_error(t)
+    e.write(text, "", t)
+    if e.opened_at.is_none() { e.opened_at = .Some(t) }
+    e.enter(if e.target.is_some() { yada.contracts.Phase.Sending } else { yada.contracts.Phase.Copied }, t)
+    e.sent_at = .Some(t)
+}
+
+pub fn State.cancel(mut e: State, t: f64) { e.enter(yada.contracts.Phase.Cancellation, t) }
+
+pub fn State.withdraw(mut e: State, t: f64) {
+    e.enter(yada.contracts.Phase.Idle, t)
+    e.view = .Nothing
+}
+
+const ONSET: f32 = 0.045
+const RELEASE: f32 = 0.22
+
+/// Records a change of the target level, and forgets what is more than two seconds old.
+priv fn State.note_voice(mut e: State, t: f64) {
+    let (_, sum) = e.voice_at(t)
+    e.voice.push(Voice { t: t, level: if e.voice.is_empty() { 0.0 } else { e.level }, aim: e.level_aim, sum: sum })
+    let aged: u64 = 0
+    while aged + 1 < e.voice.len() && e.voice[aged + 1].t < t - 2.0 { aged += 1 }
+    if aged > 0 { e.voice.drop_front(aged) }
+}
+
+/// Fast attack (45 ms), gentle release (220 ms), silence when no new measurement comes.
+priv fn State.smooth_level(mut e: State, t: f64) {
+    // Silence starts at its own time, even between two frames.
+    let silent = e.level_received_at + 0.25
+    if t > silent {
+        if e.level_t < silent { e.approach_level(silent) }
+        let was_speaking = e.level_aim != 0.0
+        e.level_aim = 0.0
+        if was_speaking { e.note_voice(silent) }
+    }
+    e.approach_level(t)
+}
+
+/// Time constant of `momentum`, in seconds.
+const INERTIA: f32 = 0.55
+
+priv fn State.approach_level(mut e: State, t: f64) {
+    if t <= e.level_t { return }
+    let dt = (t - e.level_t).to_f32()
+    e.level_t = t
+    let tau = if e.level_aim > e.level { ONSET } else { RELEASE }
+    // Exact solution: the momentum and its travel do not depend on the number of frames.
+    let gap = e.level - e.level_aim
+    let vivid = std.f32.exp(-dt / tau)
+    let slow = std.f32.exp(-dt / INERTIA)
+    let a = gap * tau / (tau - INERTIA)
+    let b = e.momentum - e.level_aim - a
+    e.travel += std.f32.max(e.level_aim * dt + a * tau * (1.0 - vivid) + b * INERTIA * (1.0 - slow), 0.0)
+    e.momentum = std.f32.max(e.level_aim + a * vivid + b * slow, 0.0)
+    e.level = e.level_aim + gap * vivid
+    if e.level < 0.0001 { e.level = 0.0 }
+}
+
+/// Advances the state to `t` and places the text again. To be called before each drawing, and right after
+/// each event with the same date: the springs first go to `t` towards their old target, then receive the
+/// new one. The frame at `t` therefore does not depend on the previous frames.
+pub fn State.advance(mut e: State, t: f64, layout: yada.contracts.Layout) needs { yada.canvas.Native } {
+    e.t = t
+    e.smooth_level(t)
+    if e.view is .Permissions { e.permissions.advance(t) }
+    if e.view != Pane.Dictation { return }
+    e.lines.advance(t, 0.38, 0.91)
+    e.scrolled.advance(t, 0.3, 1.0)
+    for i in 0..e.words.len() {
+        if e.words[i].slide.x == 0.0 && e.words[i].slide.v == 0.0 { continue }
+        e.words[i].slide.advance(t, yada.words.SLIDE, 1.0)
+        e.words[i].x = e.words[i].place + e.words[i].slide.x
+    }
+    for i in 0..e.leaving.len() {
+        e.leaving[i].slide.advance(t, yada.words.SLIDE, 1.0)
+        e.leaving[i].x = e.leaving[i].place + e.leaving[i].slide.x
+    }
+    if !e.leaving.is_empty() { e.leaving.retain { p => p.presence(t) > 0.0 } }
+    if !e.messages.is_empty() { e.messages.retain { m => t - (m.end ?? t) < 1.0 } }
+
+    if e.loading && (e.phase is .Listening | .Dictation) { e.loading_seen = true }
+    if e.loading_message() {
+        if e.opened_at.is_none() { e.opened_at = .Some(t) }
+        let already = false
+        for m in e.messages { if !m.error && m.end.is_none() { already = true } }
+        if !already { e.messages.push(Message { text: LOADING_MESSAGE.clone(), error: false, a: t }) }
+    } else if !(e.phase is .Cancellation) { e.finish_messages(false, t) }
+
+    e.tip.advance(t, 0.24, 0.85)
+    e.line_tip.advance(t, 0.24, 0.85)
+    for i in 0..e.widths.len() { e.widths[i].advance(t, 0.24, 0.85) }
+    e.caret_x.advance(t, 0.16, 1.0)
+    e.caret_line.advance(t, 0.16, 1.0)
+    e.chosen.advance(t, 0.2, 1.0)
+    e.keystroke.advance(t, 0.3, 1.0)
+
+    if e.in_editing() {
+        e.editor.cut_text(layout)
+        let (a, b) = e.editor.selection()
+        e.chosen.target = if a < b { 1.0 } else { 0.0 }
+        e.caret_x.target = e.editor.abscissa(e.editor.cursor, layout)
+        e.caret_line.target = e.editor.cursor_line().to_f32()
+        if e.edited_at == .Some(t) {
+            e.caret_x.align(e.caret_x.target, t)
+            e.caret_line.align(e.caret_line.target, t)
+            e.keystroke_at = t
+        } else if e.editor.key_at > e.keystroke_at {
+            // A kick: the position starts from where it is, only the velocity changes.
+            e.keystroke_at = e.editor.key_at
+            e.keystroke.v += 40.0 * (1.0 - yada.curves.sat(e.keystroke.x))
+        }
+        if e.phase is .Editing && e.field_at.is_none() {
+            let pose = (e.edited_at ?? t) + POSE
+            if e.editor.key_at > (e.edited_at ?? t) { e.field_at = .Some(e.editor.key_at) } else if t >= pose { e.field_at = .Some(pose) }
+        }
+    }
+    e.arrange(t, layout)
+    e.border(t, layout)
+
+    let aim = e.lines.target
+    let top = e.scrolled.target
+    match e.phase {
+        .Editing => {
+            let n = e.editor.lines.len()
+            aim = std.num.clamp(n, 1, layout.editing_lines).to_f32()
+            // The cursor stays visible.
+            let c = e.editor.cursor_line().to_f32()
+            top = std.f32.min(std.f32.max(top, c - aim + 1.0), c)
+            top = std.f32.max(std.f32.min(top, n.to_f32() - aim), 0.0)
+        }
+        .Listening | .Dictation | .Finalizing | .Sending | .Copied if !e.in_editing() => {
+            let n = if e.error.is_empty() { e.dictation_lines } else { yada.canvas.cut_text(e.error, layout.bold, layout.column).len() }
+            // An error can be read in full.
+            aim = std.num.clamp(n, 1, if e.error.is_empty() { layout.dictation_lines } else { layout.editing_lines }).to_f32()
+            top = if e.error.is_empty() { std.f32.max(n.to_f32() - aim, 0.0) } else { 0.0 }
+        }
+        _ => {}
+    }
+    e.lines.target = aim
+    e.scrolled.target = top
+}
+
+/// Places the words again if they changed; each one joins its place from where it was seen.
+priv fn State.arrange(mut e: State, t: f64, layout: yada.contracts.Layout) needs { yada.canvas.Native } {
+    let same = if e.layout is .Some(m) { m == layout } else { false }
+    if same && !e.to_place { return }
+    if !same { e.layout = .Some(layout.clone()) }
+    e.to_place = false
+    if e.from_editor {
+        e.from_editor = false
+        if yada.words.place_like(mut e.words, e.editor, layout) { for i in 0..e.words.len() {
+            e.words[i].place = e.words[i].x
+            e.words[i].pose = true
+        } }
+    }
+    let before: Vec<(u64, f32)> = []
+    for m in e.words { before.push((m.line, m.x)) }
+    // In editing, the words take in advance the place they will have in the field.
+    if e.in_editing() && yada.words.place_like(mut e.words, e.editor, layout) { e.dictation_lines = e.editor.lines.len() } else { e.dictation_lines = yada.words.arrange(mut e.words, layout) }
+    yada.words.slide_to(mut e.words, before, t, mut e.leaving)
+}
+
+/// Gives the edges of the text their targets.
+priv fn State.border(mut e: State, t: f64, layout: yada.contracts.Layout) needs { yada.canvas.Native } {
+    let n = std.num.max(e.dictation_lines, 1)
+    while e.widths.len() < n { e.widths.push(yada.curves.Spring { t: t }) }
+    for i in 0..e.widths.len() { e.widths[i].target = 0.0 }
+    for m in e.words { e.widths[m.line].target = std.f32.max(e.widths[m.line].target, m.place + m.l) }
+    if e.words.is_empty() {
+        e.line_tip.target = 0.0
+        e.tip.target = if e.loading_message() { yada.canvas.measure(LOADING_MESSAGE, layout.regular) } else { 0.0 }
+        e.widths[0].target = e.tip.target
+        return
+    }
+    let m = e.words[e.words.len() - 1]
+    e.tip.target = m.place + m.l
+    e.line_tip.target = m.line.to_f32()
+}
+
+priv fn Permissions.advance(mut p: Permissions, t: f64) {
+    let aim = p.hover ?? p.choice
+    let fresh = p.highlights.close.t < p.opened_at
+    for k in 0..4 {
+        let r = if k == 0 { p.highlights.mic } else if k == 1 { p.highlights.accessibility } else if k == 2 { p.highlights.close } else { p.highlights.mouse }
+        let here = if k == 0 { aim is .Mic } else if k == 1 { aim is .Accessibility } else if k == 2 { aim is .Close } else { p.hover.is_some() }
+        let c: f32 = if here { 1.0 } else { 0.0 }
+        if fresh { r.align(c, t) } else { r.advance(t, 0.24, 1.0) }
+        r.target = c
+        if k == 0 { p.highlights.mic = r } else if k == 1 { p.highlights.accessibility = r } else if k == 2 { p.highlights.close = r } else { p.highlights.mouse = r }
+    }
+}
+
+/// True while a new frame would be different. In editing, everything stops once the gestures are over
+/// (the cursor blinks separately).
+pub fn State.animated(e: State) -> bool {
+    match e.view {
+        .Nothing => false
+        .Permissions => {
+            let p = e.permissions
+            let recent = e.t - p.opened_at < 1.5 || p.closed_at.is_some() || p.highlights.animated()
+            if p.mic_at is .Some(d) { recent = recent || e.t - d < 1.5 }
+            if p.accessibility_at is .Some(d) { recent = recent || e.t - d < 1.5 }
+            recent
+        }
+        .Dictation => {
+            if !(e.phase is .Editing) { return !(e.phase is .Idle) }
+            let v = e.validations()
+            e.lines.animated() || e.scrolled.animated() || e.age() < 1.5 || e.t - e.editor.key_at < 0.3 || (!v.is_empty() && e.t - v[0] < 1.0)
+        }
+    }
+}

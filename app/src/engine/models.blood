@@ -1,0 +1,126 @@
+/// The engine's threads: the two models, the mic and the orders. Each reads its own queue and answers
+/// in the worker's box. Whatever arrives during a load waits in the queue: no word is lost.
+namespace yada.engine.models
+
+/// One frame sent to the engine: 40 ms.
+pub const SEND_FRAME: u64 = 640
+
+priv fn post(box: std.sync.Channel<yada.engine.worker.Msg>, move m: yada.engine.worker.Msg) { let _ = box.try_send(move m) }
+
+/// Forwards the interface's orders, until `Quit`.
+pub fn orders(cmds: std.sync.Channel<yada.contracts.EngineCmd>, box: std.sync.Channel<yada.engine.worker.Msg>) {
+    while true {
+        let c = cmds.recv() catch { std.sync.ChannelClosed { .. } => .Quit }
+        let finished = c is .Quit
+        post(box, .Cmd { c: move c })
+        if finished { return }
+    }
+}
+
+/// Reads each capture announced in `captures`: (mic session, dictation).
+pub fn mic(captures: std.sync.Channel<(u64, u64)>, box: std.sync.Channel<yada.engine.worker.Msg>) needs { yada.engine.Native } {
+    let o: Vec<f32> = Vec.filled<f32>(SEND_FRAME, 0.0)
+    while true {
+        let (session, generation) = captures.recv() catch { std.sync.ChannelClosed { .. } => return }
+        while true {
+            let n = yada.engine.Native.mic_read(session, mut o.items.slice_mut(0, SEND_FRAME), 100)
+            if n == -1 { break }
+            if n == -2 { post(box, .MicLost { generation: generation }) }
+            if n > 0 { post(box, .Audio { generation: generation, pcm: std.slice.to_vec(o.view_of()[0..n.to_u64()]) }) }
+        }
+    }
+}
+
+/// Nemotron: the preview, as the audio comes in.
+pub fn preview(r: yada.engine.settings.Settings, queue: std.sync.Channel<yada.engine.worker.PreviewMsg>, box: std.sync.Channel<yada.engine.worker.Msg>) needs { yada.engine.Native } {
+    let h: u64 = 0
+    // Current dictation, 0 when no stream is open.
+    let g: u64 = 0
+    let chunk: u64 = 0
+    let received: u64 = 0
+    let text: str = ""
+    while true {
+        let m = queue.recv() catch { std.sync.ChannelClosed { .. } => break }
+        try {
+            match m {
+                .Load { batch } => {
+                    h = yada.engine.Native.load(r.preview, if r.preview_cpu { 1 } else { 0 }, 0, 0)
+                    post(box, .PreviewLoaded { batch: batch, error: if h == 0 { yada.engine.last_error() } else { "" } })
+                }
+                .Unload => {
+                    if h != 0 { yada.engine.Native.release(h) }
+                    h = 0
+                    g = 0
+                }
+                .Begin { generation } => if h != 0 {
+                    g = generation
+                    chunk = 0
+                    received = 0
+                    text = ""
+                    open(h, r.att_departure)?
+                }
+                .Audio { generation, pcm } => if generation == g {
+                    received += pcm.len()
+                    text = yada.engine.feed(h, pcm.view_of())?
+                    post(box, .Preview { generation: g, chunk: chunk, received: received, text: text.clone() })
+                }
+                .CutText { generation, chunk: finished, rest } => if generation == g {
+                    // The finished chunk keeps its latest text if the stream cannot be finished.
+                    text = yada.engine.finish_stream(h) catch { yada.engine.Failure { .. } => text }
+                    post(box, .Preview { generation: g, chunk: finished, received: received, text: std.mem.take(mut text) })
+                    open(h, r.att_right)?
+                    chunk = finished + 1
+                    if !rest.is_empty() { text = yada.engine.feed(h, rest.view_of())? }
+                    post(box, .Preview { generation: g, chunk: chunk, received: received, text: text.clone() })
+                }
+                .Finish { generation } => if generation == g { g = 0 }
+            }
+        } catch { yada.engine.Failure { code } => {
+            post(box, .PreviewError { generation: g, error: "erreur ${-code}" })
+            g = 0
+        } }
+    }
+    if h != 0 { yada.engine.Native.release(h) }
+}
+
+priv fn open(h: u64, att_right: i32) needs { yada.engine.Native } fails { yada.engine.Failure } {
+    let n = yada.engine.Native.stream_open(h, att_right)
+    if n < 0 { fail yada.engine.Failure { code: n } }
+}
+
+/// The final model, block by block, with numbers written as digits.
+pub fn final(r: yada.engine.settings.Settings, queue: std.sync.Channel<yada.engine.worker.FinalMsg>, box: std.sync.Channel<yada.engine.worker.Msg>, measures: std.sync.Channel<Measure>) needs { yada.engine.Native, yada.bridge.Thread } {
+    let h: u64 = 0
+    while true {
+        match queue.recv() catch { std.sync.ChannelClosed { .. } => break } {
+            .Load { batch } => {
+                h = yada.engine.Native.load(r.final, 0, r.threads, r.n_ctx)
+                post(box, .FinalLoaded { batch: batch, error: if h == 0 { yada.engine.last_error() } else { "" } })
+            }
+            .Unload => {
+                if h != 0 { yada.engine.Native.release(h) }
+                h = 0
+            }
+            .Block { generation, block, token, job } => post(box, .BlockDone { generation: generation, block: block, res: work(h, token, job, r, measures) })
+            .Pass { generation, pass, job } => post(box, .PassDone { generation: generation, pass: pass, res: work(h, pass, job, r, measures) })
+        }
+    }
+    if h != 0 { yada.engine.Native.release(h) }
+}
+
+/// One job of the final model, for the trials; lost if nobody reads the queue.
+@derive(Copy, Eq, Show)
+pub struct Measure { pub audio_s: f64, pub compute_s: f64, pub cancelled: bool }
+
+priv fn work(h: u64, token: u64, t: yada.engine.speculation.Job, r: yada.engine.settings.Settings, measures: std.sync.Channel<Measure>) -> Result<str, str> needs { yada.engine.Native, yada.bridge.Thread } {
+    if h == 0 { return .Err("non chargé") }
+    if yada.engine.Native.cancelled(token) != 0 { return .Err("annulé") }
+    let start = yada.bridge.Thread.now()
+    let options = r.options(t.draft, yada.engine.Native.owns(h))
+    let res: Result<str, str> = .Err("annulé")
+    try { res = .Ok(yada.engine.numbers.normalize(yada.engine.transcribe(h, token, t.pcm.view_of(), options)?)) } catch { yada.engine.Failure { .. } => {
+        if yada.engine.Native.cancelled(token) == 0 { res = .Err(yada.engine.last_error()) }
+    } }
+    let _ = measures.try_send(Measure { audio_s: t.pcm.len().to_f64() / 16000.0, compute_s: yada.bridge.Thread.now() - start, cancelled: res.is_err() })
+    res
+}

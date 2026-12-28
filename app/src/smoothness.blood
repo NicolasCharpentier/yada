@@ -1,0 +1,72 @@
+/// Smoothness measured on screen (`native/smoothness.m`): `--smoothness S` plays the demo for S seconds,
+/// writes the report, checks that idle is quiet, then quits; without `--screen`, no window opens and the
+/// actual display is not measured. `YADA_SMOOTHNESS=1` writes a report at the end of each dictation in
+/// the real app.
+namespace yada.smoothness
+
+const IDLE_S: f64 = 2.0
+
+pub struct Smoothness {
+    /// Duration of the measured demo; 0: no `--smoothness`.
+    duration: f64
+    live_one: bool
+    offscreen: bool
+    is_open: bool
+    start: f64
+    stage: u64
+    a: f64
+    total: u32
+    turns: u64
+    visible: bool
+    code: u8
+}
+
+pub fn Smoothness.new(duration: f64, live_one: bool, offscreen: bool) -> Smoothness {
+    Smoothness { duration: duration, live_one: live_one, offscreen: offscreen, is_open: false, start: 0.0, stage: 0, a: 0.0, total: 0, turns: 0, visible: false, code: 0 }
+}
+
+/// 0: target met and no frame when idle; 1: missed; 2: screen off or locked, nothing measured.
+pub fn Smoothness.code(f: Smoothness) -> u8 { f.code }
+
+/// On each turn, once the window exists. Returns true when it is time to quit.
+pub fn Smoothness.advance(mut f: Smoothness, host: u64, name: str, mut demo: yada.demo.Demo, mut s: yada.session.Session, r: yada.session.Setting, t: f64) -> bool needs { yada.canvas.Native, yada.bridge.Thread } {
+    if f.duration <= 0.0 && !f.live_one { return false }
+    if !f.is_open {
+        f.is_open = true
+        f.start = t
+        if yada.canvas.Native.smoothness_open(host, if f.offscreen { 1 } else { 0 }) == 0 {
+            yada.bridge.log("smoothness: screen off or locked, the measurement did NOT take place")
+            f.code = 2
+            f.live_one = false
+            return f.duration > 0.0
+        }
+    }
+    let visible = !(s.state.view is .Nothing)
+    if f.duration <= 0.0 {
+        if f.visible && !visible { let _ = yada.canvas.Native.smoothness_report(name) }
+        f.visible = visible
+        return false
+    }
+    f.turns += 1
+    if f.stage == 0 && t - f.start >= f.duration {
+        f.code = if yada.canvas.Native.smoothness_report(name) != 0 { 0 } else { 1 }
+        demo.stop(mut s, r, t)
+        f.stage = 1
+    } else if f.stage == 1 && !visible {
+        f.stage = 2
+        f.a = t + 0.5
+        yada.canvas.Native.wakeup_at(f.a)
+    } else if f.stage == 2 && t >= f.a {
+        f.stage = 3
+        f.a = t + IDLE_S
+        f.total = yada.canvas.Native.smoothness_total()
+        f.turns = 0
+        yada.canvas.Native.wakeup_at(f.a)
+    } else if f.stage == 3 && t >= f.a {
+        let n = yada.canvas.Native.smoothness_total() - f.total
+        yada.bridge.log("idle, overlay hidden: $n frame(s) and ${f.turns} loop turn(s) in ${IDLE_S} s")
+        if n > 0 { f.code = 1 }
+        return true
+    }
+    false
+}

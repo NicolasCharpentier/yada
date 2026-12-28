@@ -1,0 +1,312 @@
+/// `--showcase`: all the windows of a theme, live, in a single ordinary window. A development tool:
+/// no mic, no shortcut, no settings; the installed app can run alongside it.
+/// The scenes are those of the captures (`yada.scenes`), drawn by the real engine.
+namespace yada.showcase
+
+/// `scene`: a name from `yada.scenes`, or "config". `looping`: the scene ends by disappearing, so it
+/// replays endlessly; the others open directly on their most telling instant.
+struct Tile { title: str, scene: str, l: f32, h: f32, looping: bool = false }
+struct Group { title: str, tiles: Vec<Tile> }
+
+/// The three windows of the first row fit on a 14-inch MacBook.
+const CARD_W: f32 = 504.0
+const CARD_H: f32 = 446.0
+const LIVE_W: f32 = 440.0
+const LIVE_H: f32 = 270.0
+
+priv fn live(title: str, scene: str, looping: bool = false) -> Tile { Tile { title: title.clone(), scene: scene.clone(), l: LIVE_W, h: LIVE_H, looping: looping } }
+priv fn card(title: str, scene: str) -> Tile { Tile { title: title.clone(), scene: scene.clone(), l: CARD_W, h: 372.0 } }
+
+priv fn groups() -> Vec<Group> {
+    [
+        Group { title: "Les trois fenêtres", tiles: [
+            Tile { title: "En direct : dicter, relire, insérer", scene: "sending", l: 410.0, h: CARD_H, looping: true }
+            Tile { title: "Réglages", scene: "config", l: 456.0, h: CARD_H }
+            Tile { title: "Première configuration", scene: "permissions", l: CARD_W, h: CARD_H }
+        ] }
+        Group { title: "En direct, état par état", tiles: [
+            live("Écoute", "listening")
+            live("Dictée", "dictation")
+            live("Dictée longue", "long-dictation")
+            live("Relecture", "editing")
+            live("Reprise de la dictée", "resume")
+            live("Insertion directe, « valide »", "direct-send", true)
+            live("Copie, sans champ de texte", "copied", true)
+            live("Annulation", "cancellation", true)
+            live("Chargement", "loading")
+            live("Erreur", "error")
+            live("Erreur longue", "long-error")
+        ] }
+        Group { title: "Première configuration, la suite", tiles: [card("Micro refusé", "permissions-denied"), card("Tout est autorisé", "permissions-granted")] }
+    ]
+}
+
+/// A running tile: its place in the page and its film.
+struct LiveOne {
+    tile: Tile
+    r: yada.canvas.Rect
+    /// Empty for the settings, which have no scene.
+    film: yada.film.Film
+    duration: f64
+    /// Film time at `start`; from there it advances with the clock.
+    from: f64
+    start: f64
+}
+
+struct Page {
+    theme: yada.themes.Theme
+    night: bool
+    tiles: Vec<LiveOne>
+    titles: Vec<(str, f32)>
+    height: f32
+}
+
+const EDGE: f32 = 26.0
+const GAP: f32 = 18.0
+const HEADER: f32 = 74.0
+
+priv fn Page.new(th: yada.themes.Theme, night: bool, width: f32, t: f64) -> Page needs { yada.canvas.Native } {
+    let p = Page { theme: th, night: night, tiles: [], titles: [], height: 0.0 }
+    for g in groups() { for tu in g.tiles { p.tiles.push(LiveOne { tile: Tile { title: tu.title.clone(), scene: tu.scene.clone(), l: tu.l, h: tu.h, looping: tu.looping }, r: yada.canvas.Rect {}, film: yada.film.Film.new([], th, tu.l, tu.h, night), duration: 0.0, from: 0.0, start: t }) } }
+    p.store(width)
+    for i in 0..p.tiles.len() { p.launch(i, t, false) }
+    p
+}
+
+/// Tiles are laid out left to right and wrap onto the next row.
+priv fn Page.store(mut p: Page, width: f32) {
+    p.titles.clear()
+    let y = HEADER
+    let k: u64 = 0
+    for g in groups() {
+        p.titles.push((g.title.clone(), y))
+        y += 40.0
+        let x = EDGE
+        let high: f32 = 0.0
+        for tu in g.tiles {
+            if x > EDGE && x + tu.l > width - EDGE {
+                x = EDGE
+                y += high + GAP
+                high = 0.0
+            }
+            p.tiles[k].r = yada.canvas.Rect { x: x, y: y + 24.0, l: tu.l, h: tu.h }
+            x += tu.l + GAP
+            high = std.f32.max(high, tu.h + 24.0)
+            k += 1
+        }
+        y += high + 30.0
+    }
+    p.height = y
+}
+
+/// (Re)starts a tile: from the beginning, or on its most telling instant.
+priv fn Page.launch(mut p: Page, i: u64, t: f64, from_start: bool) needs { yada.canvas.Native } {
+    let l = p.tiles[i].tile.l
+    let h = p.tiles[i].tile.h
+    p.tiles[i].start = t
+    p.tiles[i].from = 0.0
+    if yada.scenes.scene(p.tiles[i].tile.scene) is .Some(sc) {
+        let f = yada.film.Film.new(sc.step, p.theme, l, h, p.night)
+        let from = if from_start || p.tiles[i].tile.looping { 0.0 } else { sc.a }
+        // Frame by frame, as on screen: in a single leap, the springs would be caught mid-flight.
+        for k in 1..(from * 60.0).to_u64() { f.go(k.to_f64() / 60.0) }
+        f.go(from)
+        p.tiles[i].film = move f
+        p.tiles[i].duration = sc.duration
+        p.tiles[i].from = from
+    }
+}
+
+/// A tile's film time.
+priv fn LiveOne.time_of_day(v: LiveOne, t: f64) -> f64 { v.from + t - v.start }
+
+priv fn typeface(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { size: size, weight: weight } }
+
+/// Draws the visible part of the page, scrolled by `scrolled`.
+priv fn Page.paint(mut p: Page, mut canvas: yada.canvas.Canvas, l: f32, h: f32, scrolled: f32, t: f64, help: str) needs { yada.canvas.Native } {
+    let dark: f32 = if p.night { 1.0 } else { 0.0 }
+    let background = if p.night { yada.canvas.hex(0x17181C) } else { yada.canvas.hex(0xF3F4F6) }
+    let ink = yada.canvas.Ink.plain(if p.night { yada.canvas.hex(0xF1F2F4) } else { yada.canvas.hex(0x15171B) })
+    let gentle = yada.canvas.Ink.plain(if p.night { yada.canvas.hex(0xA3A8B2) } else { yada.canvas.hex(0x5A606B) })
+    canvas.begin(l, h, yada.canvas.Globals { dark: dark })
+    canvas.flat_rect(yada.canvas.Rect { l: l, h: h }, 0.0, background, background)
+    for (title, y) in p.titles { canvas.text(title, EDGE, std.f32.round(y - scrolled + 24.0), typeface(18.0, 640.0), ink) }
+    for i in 0..p.tiles.len() {
+        let r = p.tiles[i].r
+        let place = yada.canvas.Rect { y: std.f32.round(r.y - scrolled), ..r }
+        if place.y > h || place.y + place.h < 0.0 { continue }
+        let ft = p.tiles[i].time_of_day(t)
+        if p.tiles[i].tile.looping && ft > p.tiles[i].duration + 0.8 {
+            p.launch(i, t, true)
+            ft = 0.0
+        }
+        canvas.text(p.tiles[i].tile.title, place.x, place.y - 8.0, typeface(12.5, 500.0), gentle)
+        let scene = yada.canvas.Rect { l: place.l, h: place.h }
+        if p.tiles[i].tile.scene != "config" {
+            p.tiles[i].film.go(ft)
+            canvas.framing(place, p.tiles[i].film.s.state.globals(p.theme.cadence()))
+            canvas.layer("canvas_backdrop", scene, [0.0])
+            p.theme.show(p.tiles[i].film.s.state, mut canvas)
+        } else {
+            canvas.framing(place, yada.canvas.Globals { dark: dark, time: ft.to_f32() })
+            canvas.layer("canvas_backdrop", scene, [0.0])
+            if !p.theme.draw_config(yada.config.demo(place.l, place.h, ft, dark), mut canvas) {
+                let s = "Pas encore dessinée pour ${p.theme.name()}"
+                let f = typeface(15.0, 560.0)
+                canvas.text(s, std.f32.round((place.l - yada.canvas.measure(s, f)) * 0.5), std.f32.round(place.h * 0.86), f, ink)
+            }
+        }
+        canvas.without_frame()
+    }
+    // The header stays in place while scrolling.
+    canvas.flat_rect(yada.canvas.Rect { l: l, h: 58.0 }, 0.0, background, background)
+    let name = p.theme.name()
+    canvas.text(name, EDGE, 37.0, typeface(24.0, 680.0), ink)
+    if !help.is_empty() { canvas.text(help, EDGE + yada.canvas.measure(name, typeface(24.0, 680.0)) + 20.0, 37.0, typeface(13.0, 480.0), gentle) }
+}
+
+// ---- One image, without a window ----------------------------------------------------------------
+
+/// Writes the whole page to a PNG, each tile on its most telling instant. Returns 0 or 1.
+pub fn snapshot(th: yada.themes.Theme, night: bool, output: str, width: f32) -> u8 needs { ui.WindowHost, yada.canvas.Native, yada.bridge.Thread } {
+    let p = Page.new(th, night, width, 0.0)
+    for i in 0..p.tiles.len() {
+        let end: f64 = 0.8
+        if yada.scenes.scene(p.tiles[i].tile.scene) is .Some(sc) { end = if sc.name == "sending" { sc.a - 0.9 } else { sc.a } }
+        if p.tiles[i].tile.looping { for k in 1..(end * 60.0).to_u64() { p.tiles[i].film.go(k.to_f64() / 60.0) } }
+        p.tiles[i].from = end
+    }
+    let h = std.f32.ceil(p.height)
+    let sh = ui.Window.open(width, h, "showcase", if night { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }, ui.SurfaceMode.Headless { scale: ui.BackingScale.Retina2x })
+    if !sh.is_open() { return 1 }
+    let canvas = yada.canvas.Canvas.new(width, h)
+    p.paint(mut canvas, width, h, 0.0, 0.0, "")
+    canvas.submit(sh.host_handle())
+    let view = ui.Scene.open<yada.Msg>(64, width, h)
+    let kind = view.step_with(p.night, mut sh, ui.OutlineText { advance: 8.5 }) { _, v => {} }
+    let _ = sh.present_offscreen(mut view, kind, false)
+    let written = sh.screenshot(output)
+    yada.canvas.Native.detach(sh.host_handle())
+    sh.close()
+    let errors = yada.canvas.Native.errors()
+    yada.bridge.log(if written { "showcase written: $output, $errors errors" } else { "write failed: $output" })
+    if written && errors == 0 { 0 } else { 1 }
+}
+
+// ---- The window ---------------------------------------------------------------------------------
+
+@derive(Copy, Eq, Show)
+enum Exhibit { Showcase }
+
+@derive(Copy, Eq, Show)
+enum Msg { Keyboard, Extent { i: ui.WindowInfo }, Theme { d: i32 }, Night, Replay, Scroll { d: f32 }, Close }
+
+struct Model { l: f32, h: f32, scrolled: f32, focus: bool, entries: Vec<Msg>, night: bool }
+
+const ROOT: str = "showcase"
+const HELP: str = "← → thème     ↑ ↓ défiler     espace rejouer     N clair ou nuit     échap fermer"
+
+priv fn windows(m: Model, mut sh: ui.app.Shell<Exhibit, Msg>) {
+    sh.window_with(.Showcase, "Yada, vitrine des thèmes", ui.app.WindowSpec {
+        kind: .Standard { initial_size: ui.app.Size { w: m.l, h: m.h }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }
+        theme: if m.night { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
+    })
+    sh.on_change { i => .Extent { i: i } }
+    if m.focus { sh.at("focus", 0, .Keyboard) }
+    sh.frame()
+}
+
+priv fn view(f: Exhibit, m: Model, mut u: ui.View<Msg>) {
+    u.stack(ROOT, ui.Box { w: .Fill, h: .Fill }) { u => {} }
+    u.on_input { move ev => translate(ev) }
+}
+
+priv fn translate(ev: ui.InputEvent) -> ui.Reply<Msg> {
+    match ev.kind {
+        .Wheel { dy, precise, .. } => .Send(.Scroll { d: if precise { dy } else { dy * 40.0 } })
+        .Key { key, .. } => match key {
+            .Right => .Send(.Theme { d: 1 })
+            .Left => .Send(.Theme { d: -1 })
+            .Down => .Send(.Scroll { d: 90.0 })
+            .Up => .Send(.Scroll { d: -90.0 })
+            .PageDown => .Send(.Scroll { d: 600.0 })
+            .PageUp => .Send(.Scroll { d: -600.0 })
+            .Space => .Send(.Replay)
+            .Escape => .Send(.Close)
+            _ => .Pass
+        }
+        .Text { text } => if text == "n" || text == "N" { .Send(.Night) } else { .Pass }
+        _ => .Pass
+    }
+}
+
+priv fn receive(mut m: Model, move msg: Msg, mut c: ui.Cmds<Msg>) {
+    match msg {
+        .Keyboard => {
+            c.focus(ui.key(ROOT))
+            m.focus = false
+        }
+        .Extent { i } => if i.w > 0.0 {
+            m.l = i.w
+            m.h = i.h
+        }
+        _ => m.entries.push(msg)
+    }
+}
+
+/// Opens the showcase; returns when it is closed.
+pub fn open(departure: yada.themes.Theme, dark: Option<bool>) -> u8 needs { ui.WindowHost, yada.canvas.Native, yada.bridge.Thread, yada.bridge.Panel } {
+    let r = ui.app.Runner.open<Exhibit, Msg>()
+    let screen = yada.bridge.screen(0.0, 0.0)
+    let m = Model { l: std.f32.min(screen.l - 40.0, 1470.0), h: std.f32.min(screen.h - 120.0, 1100.0), scrolled: 0.0, focus: true, entries: [], night: dark ?? (yada.bridge.Panel.dark() != 0) }
+    let canvas = yada.canvas.Canvas.new(m.l, m.h)
+    let t = yada.bridge.Thread.now()
+    let page = Page.new(departure, m.night, m.l, t)
+    let width = m.l
+    let control: f64 = 0.0
+    let is_open = true
+    while is_open {
+        let host = r.window_handle(.Showcase)
+        let aim = if host != 0 { yada.canvas.Native.cadence_wait(host) } else { 0.0 }
+        t = std.f64.max(t, if aim > 0.0 { aim } else { yada.bridge.Thread.now() })
+        for x in std.mem.take(mut m.entries) {
+            match x {
+                .Theme { d } => {
+                    let all = yada.themes.all()
+                    let n = all.len().to_i32()
+                    let i: i32 = 0
+                    for k in 0..all.len() { if all[k] == page.theme { i = k.to_i32() } }
+                    page = Page.new(all[((i + d + n) % n).to_u64()], m.night, m.l, t)
+                    yada.bridge.log("showcase · ${page.theme.id()}")
+                }
+                .Night => {
+                    m.night = !m.night
+                    page = Page.new(page.theme, m.night, m.l, t)
+                }
+                .Replay => for i in 0..page.tiles.len() { page.launch(i, t, true) }
+                .Scroll { d } => { m.scrolled += d }
+                .Close => { is_open = false }
+                _ => {}
+            }
+        }
+        if m.l != width {
+            width = m.l
+            page.store(width)
+        }
+        m.scrolled = std.f32.max(std.f32.min(m.scrolled, page.height - m.h), 0.0)
+        // A saved shader recompiles by itself while the showcase is open.
+        if t - control > 0.5 {
+            control = t
+            let _ = yada.canvas.Native.reload()
+        }
+        if host != 0 {
+            page.paint(mut canvas, m.l, m.h, m.scrolled, t, HELP)
+            canvas.submit(host)
+            r.invalidate(.Showcase)
+        }
+        if !r.next(mut m, windows, view, receive) { break }
+    }
+    yada.canvas.Native.cadence_stop()
+    r.close()
+    0
+}

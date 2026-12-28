@@ -1,0 +1,35 @@
+/// Plays a scenario frame by frame, like the app, without replaying it from the start. Each gesture is
+/// played at its exact date: two different frame rates therefore see the same story, and any gap between
+/// them comes from an animation that counts frames instead of time.
+namespace yada.film
+
+pub struct Film {
+    pub s: yada.session.Session
+    pub th: yada.themes.Theme
+    step: Vec<yada.scenes.Step>
+    k: u64
+}
+
+pub fn Film.new(step: Vec<yada.scenes.Step>, th: yada.themes.Theme, l: f32, h: f32, night: bool) -> Film {
+    Film { s: yada.scenes.session(l, h, night), th: th, step: step.clone(), k: 0 }
+}
+
+pub fn Film.copied(f: Film) -> Film { Film { s: f.s.clone(), th: f.th, step: f.step.clone(), k: f.k } }
+
+/// Advances to `t`, gestures included.
+pub fn Film.go(mut f: Film, t: f64) needs { yada.canvas.Native } {
+    while f.k < f.step.len() && f.step[f.k].a <= t {
+        let a = f.step[f.k].a
+        f.advance(a)
+        yada.scenes.play(mut f.s, f.step[f.k].g, f.th.setting(f.s.state), a)
+        f.advance(a)
+        f.k += 1
+    }
+    f.advance(t)
+}
+
+priv fn Film.advance(mut f: Film, t: f64) needs { yada.canvas.Native } {
+    let r = f.th.setting(f.s.state)
+    f.s.advance(t, r)
+    let _ = f.s.take()
+}

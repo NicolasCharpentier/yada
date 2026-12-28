@@ -1,0 +1,374 @@
+/// The state machine without window, microphone or paste.
+namespace yada.session
+
+priv fn ready() -> Session {
+    let s = Session.new()
+    s.mic = .Granted
+    s.accessibility = true
+    s.models = .Ready
+    s
+}
+
+/// Engine reply for the current dictation.
+priv fn Session.said(mut s: Session, move e: yada.contracts.EngineEvt, t: f64) { s.engine(yada.contracts.Reply { dictation: s.dictation, e: move e }, t) }
+
+priv fn field() -> yada.contracts.Locating { yada.contracts.Locating { x: 100.0, y: 200.0, h: 20.0, field: true, app: "Notes" } }
+
+priv fn screen() -> yada.contracts.Screen { yada.contracts.Screen { x: 0.0, y: 0.0, l: 1440.0, h: 900.0, bottom: 70.0 } }
+
+priv fn pasted(o: Vec<Order>) -> Vec<str> {
+    let r: Vec<str> = []
+    for x in o { if x is .Paste { text, .. } { r.push(text.clone()) } }
+    r
+}
+
+test "\"valide\" pastes on impact without taking the keyboard" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.toggle(1.0)
+        s.locate(field(), screen(), 40.0)
+        assert s.state.phase is .Listening
+        s.said(.Transcription { stable: "bonjour", tentative: "le mon" }, 1.2)
+        assert s.state.phase is .Dictation
+        assert s.state.words.len() == 3
+        s.said(.Validated { text: "Bonjour le monde", duration_s: 1.0 }, 2.0)
+        assert s.state.phase is .Sending
+        let before = s.take()
+        assert pasted(before).is_empty()
+        for o in before { assert o != Order.Keyboard { is_active: true } }
+        s.advance(2.0 + r.cadence.impact.to_f64() + 0.01, r)
+        assert pasted(s.take()) == ["Bonjour le monde"]
+        s.advance(2.0 + r.cadence.sending.to_f64() + 0.02, r)
+        assert pasted(s.take()).is_empty()
+        assert s.state.phase is .Idle
+    }
+}
+
+test "Enter pastes only once, after giving the keyboard back" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.toggle(1.0)
+        s.locate(field(), screen(), 40.0)
+        s.said(.Transcription { stable: "", tentative: "bonjour" }, 1.2)
+        s.toggle(2.0)
+        assert s.state.phase is .Finalizing
+        s.said(.Stopped { text: "Bonjour", duration_s: 1.0 }, 2.2)
+        assert s.state.phase is .Editing
+        assert s.take().contains(Order.Keyboard { is_active: true })
+        s.type_text("!", 2.4)
+        s.key(.Enter, ui.Mods {}, r, 2.5)
+        s.advance(2.5 + r.cadence.impact.to_f64() + 0.01, r)
+        assert pasted(s.take()).is_empty()
+        s.advance(2.5 + r.cadence.sending.to_f64() + 0.02, r)
+        let o = s.take()
+        assert pasted(o) == ["Bonjour!"]
+        assert o[0] == Order.Keyboard { is_active: false }
+    }
+}
+
+test "without a field the text is copied" {
+    let s = ready()
+    s.toggle(1.0)
+    let spot = field()
+    spot.field = false
+    s.locate(spot, screen(), 40.0)
+    s.said(.Validated { text: "Bonjour", duration_s: 1.0 }, 2.0)
+    assert s.state.phase is .Copied
+    let o = s.take()
+    assert o.contains(Order.Copy { text: "Bonjour" })
+    assert pasted(o).is_empty()
+}
+
+test "Escape writes nothing" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.toggle(1.0)
+        s.locate(field(), screen(), 40.0)
+        s.toggle(1.5)
+        s.said(.Stopped { text: "Bonjour", duration_s: 1.0 }, 2.0)
+        s.key(.Escape, ui.Mods {}, r, 2.1)
+        assert s.state.phase is .Cancellation
+        s.advance(3.0, r)
+        let o = s.take()
+        assert pasted(o).is_empty()
+        for x in o { assert !(x is .Copy { .. } | .Hold { .. }) }
+        assert s.state.phase is .Idle
+    }
+}
+
+test "a late reply after a cancellation is ignored" {
+    let s = ready()
+    s.toggle(1.0)
+    s.cancel(1.1)
+    s.said(.Validated { text: "Bonjour", duration_s: 1.0 }, 1.2)
+    assert s.state.phase is .Cancellation
+}
+
+test "restarted at once, a dictation ignores the replies of the previous one" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.toggle(1.0)
+        s.cancel(1.1)
+        s.advance(2.0, r)
+        s.toggle(2.1)
+        s.engine(yada.contracts.Reply { dictation: 1, e: .Finalizing { word: .None } }, 2.2)
+        s.engine(yada.contracts.Reply { dictation: 1, e: .Stopped { text: "Ancien", duration_s: 1.0 } }, 2.2)
+        assert s.state.phase is .Listening
+        s.said(.Transcription { stable: "Nouveau", tentative: "" }, 2.3)
+        assert s.state.text() == "Nouveau"
+    }
+}
+
+test "\"valide\" sends the final text, not the preview" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        s.toggle(1.0)
+        s.locate(field(), screen(), 40.0)
+        s.said(.Transcription { stable: "", tentative: "relance le benchmarque" }, 1.2)
+        s.said(.Validated { text: "Relance le benchmark", duration_s: 1.0 }, 2.0)
+        assert s.state.text() == "Relance le benchmark"
+        s.advance(2.1, yada.themes.Theme.Base.setting(s.state))
+        assert s.state.words[2].x > s.state.words[1].x
+    }
+}
+
+test "words keep their place in editing and on sending" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.toggle(1.0)
+        s.said(.Transcription { stable: "", tentative: "bonjour le monde" }, 1.2)
+        s.toggle(1.5)
+        s.said(.Stopped { text: "Bonjour, le monde", duration_s: 1.0 }, 2.0)
+        s.advance(2.1, r)
+        assert s.state.words[2].x > s.state.words[1].x && s.state.words[1].x > 0.0
+        s.key(.Enter, ui.Mods {}, r, 2.2)
+        s.advance(2.3, r)
+        assert s.state.words[2].x > s.state.words[1].x
+    }
+}
+
+test "microphone refused: the message shows, the shortcut closes it" {
+    let s = ready()
+    s.mic = .Refused
+    s.toggle(1.0)
+    assert !s.state.error.is_empty() && s.state.error_at == .Some(1.0)
+    for o in s.take() { assert !(o is .Engine { .. }) }
+    s.toggle(2.0)
+    assert s.state.phase is .Cancellation
+}
+
+test "resuming keeps the edited text" {
+    let s = ready()
+    s.toggle(1.0)
+    s.toggle(1.5)
+    s.said(.Stopped { text: "Bonjour", duration_s: 1.0 }, 2.0)
+    s.type_text(" toi", 2.1)
+    let _ = s.take()
+    s.toggle(2.2)
+    let o = s.take()
+    assert o.contains(Order.Engine { cmd: .Start { dictation: 2, prefix: "Bonjour toi", end: yada.contracts.EndRule {} } })
+    assert o.contains(Order.Keyboard { is_active: false })
+}
+
+test "a microphone never requested opens the permissions" {
+    let s = Session.new()
+    s.toggle(1.0)
+    assert s.state.view is .Permissions
+    for o in s.take() { assert !(o is .Engine { .. }) }
+}
+
+test "the permissions screen closes once everything is granted" {
+    provide { yada.canvas.Native } {
+        let s = Session.new()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.show_permissions(1.0)
+        s.permissions(.Granted, false, 2.0)
+        s.advance(9.0, r)
+        assert s.state.view is .Permissions
+        s.permissions(.Granted, true, 10.0)
+        s.advance(10.5, r)
+        assert s.state.permissions.closed_at.is_none()
+        s.advance(11.5, r)
+        assert s.state.permissions.closed_at.is_some()
+        let _ = s.take()
+        s.advance(12.0, r)
+        assert s.state.view is .Nothing
+        assert s.take() == [Order.Keyboard { is_active: false }]
+    }
+}
+
+test "shortcut during the permissions: the keyboard is given back before looking up the caret" {
+    let s = Session.new()
+    s.show_permissions(1.0)
+    s.permissions(.Granted, false, 2.0)
+    let _ = s.take()
+    s.toggle(3.0)
+    assert s.state.view is .Dictation
+    let o = s.take()
+    assert o.len() == 3
+    assert o[1] == Order.Keyboard { is_active: false }
+    assert o[2] is .Locate
+}
+
+// ---- Loading ------------------------------------------------------------------------------
+
+priv fn cold() -> Session {
+    let s = ready()
+    s.models = .Unloaded
+    s
+}
+
+priv fn Session.a(mut s: Session, t: f64) needs { yada.canvas.Native } { s.advance(t, yada.themes.Theme.Base.setting(s.state)) }
+
+test "a fast loading is not announced" {
+    provide { yada.canvas.Native } {
+        let s = cold()
+        s.toggle(1.0)
+        s.a(1.05)
+        s.said(.Models { state: .Loading, detail: PREVIEW_READY }, 1.1)
+        s.a(2.0)
+        assert !s.state.loading_seen && !s.state.loading_message()
+        for o in s.take() { assert !(o is .Escape { .. }) }
+    }
+}
+
+test "the loading message goes away once the preview is ready, without waiting for the final model or a word" {
+    provide { yada.canvas.Native } {
+        let s = cold()
+        s.toggle(1.0)
+        s.said(.Models { state: .Loading, detail: "" }, 1.0)
+        s.said(.Level { v: 0.1 }, 1.1)
+        s.a(1.5)
+        assert s.state.loading_message()
+        s.said(.Models { state: .Loading, detail: PREVIEW_READY }, 5.0)
+        s.a(5.1)
+        // Words said during loading arrive right away: no flicker.
+        assert s.state.loading_message()
+        s.a(6.5)
+        assert !s.state.loading_message()
+        assert s.models is .Loading
+        assert s.state.phase is .Listening
+    }
+}
+
+test "Escape cancels a loading, then the key is given back" {
+    provide { yada.canvas.Native } {
+        let s = cold()
+        s.toggle(1.0)
+        s.a(1.5)
+        assert s.take().contains(Order.Escape { is_active: true })
+        s.cancel(1.6)
+        s.a(1.61)
+        let o = s.take()
+        assert o.contains(Order.Engine { cmd: .Cancel })
+        assert o.contains(Order.Escape { is_active: false })
+        assert s.state.phase is .Cancellation
+        // Loading finishes afterwards: nothing comes back.
+        s.said(.Models { state: .Ready, detail: "" }, 9.0)
+        s.a(9.1)
+        assert s.state.phase is .Idle && s.state.view is .Nothing
+    }
+}
+
+test "loading too long: a clear error, cleared if the model finally arrives" {
+    provide { yada.canvas.Native } {
+        let s = cold()
+        s.toggle(1.0)
+        s.said(.Level { v: 0.1 }, 1.1)
+        s.a(15.9)
+        assert s.state.error.is_empty()
+        s.a(16.1)
+        assert s.state.error == LONG_LOADING
+        assert s.escape
+        s.said(.Models { state: .Ready, detail: "" }, 20.0)
+        s.a(20.1)
+        assert s.state.error.is_empty() && !s.escape
+        s.said(.Transcription { stable: "", tentative: "bonjour" }, 20.3)
+        assert s.state.text() == "bonjour"
+    }
+}
+
+test "microphone delivering no sound: the screen says so, Escape gets out" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        s.toggle(1.0)
+        s.a(5.9)
+        assert s.state.error.is_empty()
+        s.a(6.1)
+        assert s.state.error == MIC_SILENT && s.escape
+        s.said(.Level { v: 0.1 }, 7.0)
+        s.a(7.1)
+        assert s.state.error.is_empty() && !s.escape
+    }
+}
+
+test "stop while the final model is loading: Escape still gets out" {
+    provide { yada.canvas.Native } {
+        let s = cold()
+        s.toggle(1.0)
+        s.said(.Models { state: .Loading, detail: PREVIEW_READY }, 1.1)
+        s.said(.Transcription { stable: "", tentative: "bonjour" }, 1.6)
+        s.a(1.7)
+        assert !s.escape
+        s.toggle(2.0)
+        s.a(2.1)
+        assert s.state.phase is .Finalizing && s.escape
+        s.said(.Stopped { text: "Bonjour", duration_s: 1.0 }, 2.5)
+        s.a(2.6)
+        assert !s.escape
+    }
+}
+
+test "the voice can be read back late, at any frame rate, and its integral never goes back" {
+    provide { yada.canvas.Native } {
+        let m = yada.themes.Theme.Base.layout()
+        let e = yada.state.State {}
+        let f = yada.state.State {}
+        e.start("", 1.0)
+        f.start("", 1.0)
+        let sum: f32 = 0.0
+        let seen: Vec<(f64, f32)> = []
+        for i in 0..300 {
+            let t = 1.0 + i.to_f64() * 0.01
+            if i % 3 == 0 && i < 200 {
+                let v = 0.5 + 0.5 * std.f32.sin(i.to_f32() * 0.2)
+                e.hear(v, t)
+                f.hear(v, t)
+            }
+            e.advance(t, m)
+            // The second one sees only one frame in seven.
+            if i % 7 == 0 { f.advance(t, m) }
+            let (n, s) = e.voice_at(t)
+            assert std.f32.abs(n - e.level) < 0.001
+            assert s >= sum
+            sum = s
+            seen.push((t, e.level))
+        }
+        f.advance(e.t, m)
+        assert std.f32.abs(f.voice_at(f.t).1 - sum) < 0.001
+        assert std.f32.abs(f.voice_spring(0.05, 0.25, 0.5) - e.voice_spring(0.05, 0.25, 0.5)) < 0.001
+        for (t, n) in seen.slice(150, 300) { assert std.f32.abs(e.voice_at(t).0 - n) < 0.002 }
+    }
+}
+
+test "the voice opens the panel, and the first word does not open it again" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        s.toggle(1.0)
+        s.said(.Level { v: 0.6 }, 1.3)
+        assert s.state.opened_at.is_none()
+        s.said(.Speech, 1.4)
+        assert s.state.opened_at == .Some(1.4) && s.state.phase is .Listening
+        s.said(.Transcription { stable: "", tentative: "bonjour" }, 1.9)
+        assert s.state.opened_at == .Some(1.4) && s.state.phase is .Dictation
+        // Going silent without a word: everything withdraws.
+        s.toggle(3.0)
+        s.said(.Stopped { text: "", duration_s: 1.0 }, 3.1)
+        assert s.state.phase is .Cancellation
+    }
+}

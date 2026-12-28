@@ -1,0 +1,112 @@
+/// `--trial GESTURE --wav FILE`: a dictation in the real app (window, theme, shortcut, real engine and
+/// real models), with the WAV in place of the mic and the fake system: nothing is listened to, pasted or
+/// copied. The shortcut is the Carbon event macOS would send, posted to our app only.
+///
+/// Nothing is displayed: the window exists but never reaches the screen, and the trial checks that.
+///
+/// Gestures: `dictation` runs to the final text; `cancel` presses Escape during loading.
+namespace yada.dictation_trial
+
+/// Beyond this, the trial fails.
+const LIMIT_S: f64 = 120.0
+
+pub struct Trial {
+    gesture: str
+    /// Duration of the WAV.
+    audio_s: f64
+    /// Wait between launch and the shortcut.
+    after: f64
+    stage: u64
+    a: f64
+    start: f64
+    first: f64
+    stop: f64
+    before: f64
+    /// Longest silence of the loop between two frames: a frozen interface.
+    hole: f64
+    message: bool
+    failure: bool
+}
+
+pub fn Trial.new(gesture: str, audio_s: f64, after: f64) -> Trial { Trial { gesture: gesture.clone(), audio_s: audio_s, after: after, stage: 0, a: 0.0, start: 0.0, first: 0.0, stop: 0.0, before: 0.0, hole: 0.0, message: false, failure: false } }
+
+pub fn Trial.is_active(p: Trial) -> bool { !p.gesture.is_empty() }
+
+pub fn Trial.code(p: Trial) -> u8 { if p.failure { 1 } else { 0 } }
+
+priv fn ms(s: f64) -> i64 { std.f64.round(s * 1000.0).to_i64() }
+
+/// Escape as soon as the loading message is up: the dictation must close at once and show nothing more,
+/// even when the models become ready.
+priv fn Trial.cancel(mut p: Trial, s: yada.session.Session, t: f64) -> bool needs { yada.bridge.Thread, yada.system.Native } {
+    let e = s.state
+    if p.stage == 1 {
+        if e.loading_message() && yada.system.Native.escape_active() != 0 {
+            yada.system.Native.escape_simulate()
+            p.stop = t
+            p.stage = 2
+        } else if s.preview_ready || t - p.start > 10.0 {
+            yada.bridge.log("TRIAL FAILED: never a loading message with Escape active")
+            p.failure = true
+            return true
+        }
+        return false
+    }
+    if p.stage == 2 && e.phase is .Idle {
+        p.first = t
+        p.stage = 3
+    }
+    // The models finish loading: nothing must come back.
+    if !(e.phase is .Cancellation | .Idle) || !e.words.is_empty() || t - p.stop > 60.0 { p.failure = true }
+    if !p.failure && !(s.models is .Ready) { return false }
+    let ok = !p.failure && p.stage == 3 && yada.system.Native.escape_active() == 0
+    p.failure = !ok
+    yada.bridge.log("TRIAL ${if ok { "" } else { "FAILED " }}{\"escape_at_ms\":${ms(p.stop - p.start)},\"closed_in_ms\":${ms(p.first - p.stop)},\"max_gap_ms\":${ms(p.hole)},\"escape_released\":${yada.system.Native.escape_active() == 0}}")
+    true
+}
+
+/// Returns true when everything is done.
+pub fn Trial.advance(mut p: Trial, s: yada.session.Session, host: u64, t: f64) -> bool needs { yada.bridge.Thread, yada.bridge.Panel, yada.system.Native } {
+    if !p.is_active() || host == 0 { return false }
+    let e = s.state
+    if p.stage == 0 {
+        if p.a == 0.0 { p.a = t + p.after }
+        if t < p.a { return false }
+        yada.bridge.Panel.shortcut_simulate()
+        p.start = t
+        p.before = t
+        p.stage = 1
+        return false
+    }
+    if t - p.before > 0.1 { yada.bridge.log("loop silent for ${ms(t - p.before)} ms, ${ms(t - p.start)} ms after the shortcut (${e.phase})") }
+    p.hole = std.f64.max(p.hole, t - p.before)
+    p.before = t
+    if e.loading_message() { p.message = true }
+    if p.first == 0.0 && !e.words.is_empty() { p.first = t }
+    if yada.system.Native.windows_on_screen() != 0 {
+        yada.bridge.log("TRIAL FAILED: a window reached the screen")
+        p.failure = true
+        return true
+    }
+    if p.gesture == "cancel" { return p.cancel(s, t) }
+    if t - p.start > LIMIT_S {
+        yada.bridge.log("TRIAL FAILED: nothing after ${LIMIT_S.to_i64()} s (${e.phase}, models ${s.models}, “${e.error}”)")
+        p.failure = true
+        return true
+    }
+    if p.stage == 1 {
+        if t - p.start > p.audio_s && p.first > 0.0 && e.phase is .Dictation {
+            yada.bridge.Panel.shortcut_simulate()
+            p.stop = t
+            p.stage = 2
+        } else if e.phase is .Finalizing {
+            p.stop = t
+            p.stage = 2
+        }
+        return false
+    }
+    if e.phase is .Finalizing | .Dictation | .Listening { return false }
+    yada.bridge.log("TRIAL {\"first_text_ms\":${ms(p.first - p.start)},\"final_after_stop_ms\":${ms(t - p.stop)},\"max_gap_ms\":${ms(p.hole)},\"loading_message\":${p.message},\"text\":\"${e.text()}\"}")
+    p.failure = e.text().is_empty()
+    true
+}

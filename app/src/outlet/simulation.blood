@@ -1,0 +1,113 @@
+/// A played dictation: the client gives the text, the outlet "says" it as if someone were speaking.
+/// No microphone or model, so no effect on real dictation. Pure: `advance` receives the time.
+namespace yada.outlet.simulation
+
+const LISTENING_S: f64 = 0.1
+const SPEECH_S: f64 = 0.4
+const FIRST_WORD_S: f64 = 0.8
+const WORD_S: f64 = 0.3
+/// Breath after punctuation; the final model then rereads what comes before it.
+const PAUSE_S: f64 = 0.5
+const REPLAY_DELAY_S: f64 = 0.4
+const FINALIZING_S: f64 = 0.3
+const LEVEL_S: f64 = 0.03
+const PUNCTUATION: str = ".!?,;:…"
+const AROUND: str = ".!?,;:…«»\"“”()"
+
+@derive(Eq, Show)
+pub struct Simulation {
+    pub client: u64
+    words: Vec<str>
+    /// Time of each word, from the start.
+    instants: Vec<f64>
+    silence_s: f64
+    wait_s: f64
+    /// End with an engine error, once the text has been said.
+    fault: bool
+    /// Request from the client, handled on the next `advance`.
+    pub stop: bool = false
+    start: Option<f64> = .None
+    listening: bool = false
+    speech: bool = false
+    /// Words said, and among them those the final model has reread.
+    said: u64 = 0
+    reread: u64 = 0
+    level_at: f64 = 0.0
+    duration_s: f64 = 0.0
+    ends_at: Option<f64> = .None
+}
+
+priv fn breathes(word: str) -> bool { word.len() > 0 && PUNCTUATION.contains(word[std.text.char_start_before(word, word.len())..word.len()]) }
+
+pub fn Simulation.new(client: u64, text: str, silence_s: f64, wait_s: f64, fault: bool) -> Simulation {
+    let words = std.text.split_whitespace(text)
+    let instants: Vec<f64> = []
+    let t = FIRST_WORD_S
+    for m in words {
+        instants.push(t)
+        t += WORD_S + (if breathes(m) { PAUSE_S } else { 0.0 })
+    }
+    Simulation { client: client, words: move words, instants: move instants, silence_s: silence_s, wait_s: wait_s, fault: fault }
+}
+
+/// The preview, before rereading: no capitals or punctuation.
+priv fn Simulation.preview(s: Simulation) -> str {
+    let raws: Vec<str> = []
+    for i in s.reread..s.said {
+        let m = std.text.lower(std.text.trim_matches(s.words[i], AROUND))
+        if !m.is_empty() { raws.push(move m) }
+    }
+    std.text.join(raws, " ")
+}
+
+/// Adds to `say` what the client must receive at time `t`. False: the dictation is over.
+pub fn Simulation.advance(mut s: Simulation, t: f64, mut say: Vec<yada.outlet.Message>) -> bool {
+    if s.start.is_none() { s.start = .Some(t) }
+    let e = t - (s.start ?? t)
+    if s.ends_at is .Some(a) {
+        if e < a + FINALIZING_S { return true }
+        say.push(.Final { text: std.text.join(s.words.slice(0, s.said), " "), duration_s: s.duration_s })
+        return false
+    }
+    let n = s.words.len()
+    let failure = s.fault && e >= (if n == 0 { LISTENING_S } else { s.instants[n - 1] + REPLAY_DELAY_S })
+    if failure && n == 0 {
+        say.push(yada.outlet.simulated_fault())
+        return false
+    }
+    if !s.listening && e >= LISTENING_S {
+        s.listening = true
+        say.push(.Listening { ready: true })
+    }
+    let said: u64 = 0
+    let reread: u64 = 0
+    for i in 0..n {
+        if e >= s.instants[i] { said = i + 1 }
+        if (i + 1 == n || breathes(s.words[i])) && e >= s.instants[i] + REPLAY_DELAY_S { reread = i + 1 }
+    }
+    if s.listening && e - s.level_at >= LEVEL_S {
+        s.level_at = e
+        let voice = n > 0 && e >= SPEECH_S && (said == 0 || e < s.instants[said - 1] + WORD_S)
+        say.push(.Level { v: if voice { (std.f64.abs(std.f64.sin(e * 9.0)) * 0.6 + 0.1).to_f32() } else { 0.02 } })
+    }
+    if !s.speech && n > 0 && e >= SPEECH_S {
+        s.speech = true
+        say.push(.Speech)
+    }
+    if said != s.said || reread != s.reread {
+        s.said = said
+        s.reread = reread
+        say.push(yada.outlet.text(std.text.join(s.words.slice(0, reread), " "), s.preview()))
+    }
+    if failure {
+        say.push(yada.outlet.simulated_fault())
+        return false
+    }
+    let only = if n == 0 { s.wait_s > 0.0 && e >= s.wait_s } else { said == n && s.silence_s > 0.0 && e >= s.instants[n - 1] + s.silence_s }
+    if s.stop || (only && !s.fault) {
+        s.ends_at = .Some(e)
+        s.duration_s = e
+        say.push(.Finalizing)
+    }
+    true
+}

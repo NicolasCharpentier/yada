@@ -1,0 +1,101 @@
+/// Assembling the text of a dictation.
+namespace yada.engine.text
+
+/// "stable | tentative", prefix included, as the interface receives it.
+priv fn seen(a: Assembly) -> str {
+    let p = a.shared()
+    "${join(a.prefix, p.stable)} | ${p.tentative}"
+}
+
+test "text: join" {
+    assert join("", "b") == "b"
+    assert join("a ", " b") == "a b"
+    assert join("a", "") == "a"
+}
+
+test "text: polishing along the way" {
+    let a = Assembly.new("")
+    a.preview(0, "bonjour a tous")
+    assert seen(a) == " | bonjour a tous"
+    assert a.close() == (0, 0)
+    a.preview(1, "comment ca va")
+    assert a.close() == (1, 1)
+    a.preview(2, "la suite")
+    // The late preview is still refined within a closed block.
+    a.preview(0, "bonjour à tous")
+    assert seen(a) == " | bonjour à tous comment ca va la suite"
+    a.polish(0, .Some("Bonjour à tous."))
+    assert seen(a) == "Bonjour à tous. | comment ca va la suite"
+    a.polish(1, .Some("Comment ça va ?"))
+    assert seen(a) == "Bonjour à tous. Comment ça va ? | la suite"
+    assert a.hypothesis() == "Bonjour à tous. Comment ça va ? la suite"
+}
+
+test "text: re-polishing of the open block, no gap and no duplicate" {
+    let a = Assembly.new("")
+    a.preview(0, "on va voir exposition")
+    assert a.cut_text() == 0
+    a.preview(1, "à la maison félix")
+    assert seen(a) == " | on va voir exposition à la maison félix"
+    a.polish_open(0, "On va voir l'exposition.")
+    assert seen(a) == "On va voir l'exposition. | à la maison félix"
+    // A late preview of a covered chunk does not come back.
+    a.preview(0, "on va voir l'exposition")
+    assert seen(a) == "On va voir l'exposition. | à la maison félix"
+    assert a.cut_text() == 1
+    assert seen(a) == "On va voir l'exposition. | à la maison félix"
+    a.polish_open(1, "On va voir l'exposition à la maison Félix.")
+    assert seen(a) == "On va voir l'exposition à la maison Félix. | "
+    a.polish_open(0, "Périmé.")
+    assert seen(a) == "On va voir l'exposition à la maison Félix. | "
+}
+
+test "text: a closed block keeps what was polished" {
+    let a = Assembly.new("")
+    a.preview(0, "première phrase")
+    let c = a.cut_text()
+    a.polish_open(c, "Première phrase.")
+    a.preview(1, "et la fin du bloc")
+    let b = a.close()
+    a.preview(2, "début du bloc deux")
+    assert seen(a) == "Première phrase. | et la fin du bloc début du bloc deux"
+    a.polish(b.0, .None)
+    assert seen(a) == "Première phrase. et la fin du bloc | début du bloc deux"
+}
+
+test "text: resume prefix" {
+    let a = Assembly.new("Texte déjà dicté.  ")
+    assert seen(a) == "Texte déjà dicté. | "
+    a.preview(0, "et la suite")
+    assert seen(a) == "Texte déjà dicté. | et la suite"
+    // The prefix does not count for the end words.
+    assert a.hypothesis() == "et la suite"
+    let b = a.close()
+    a.polish(b.0, .Some("Et la suite."))
+    assert seen(a) == "Texte déjà dicté. Et la suite. | "
+}
+
+test "text: final model failure and block without speech" {
+    let a = Assembly.new("")
+    a.preview(0, "aperçu")
+    let _ = a.close()
+    let _ = a.close()
+    a.forget(1)
+    a.polish(0, .None)
+    assert seen(a) == "aperçu | "
+    a.preview(2, "euh")
+    let _ = a.close()
+    a.polish(2, .Some(""))
+    assert seen(a) == "aperçu | "
+}
+
+test "text: out-of-order returns keep the order of the blocks" {
+    let a = Assembly.new("")
+    a.preview(0, "premier")
+    let _ = a.close()
+    a.preview(1, "second")
+    let _ = a.close()
+    a.polish(1, .Some("Second."))
+    a.polish(0, .Some("Premier."))
+    assert seen(a) == "Premier. Second. | "
+}

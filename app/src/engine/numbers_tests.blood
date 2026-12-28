@@ -1,0 +1,185 @@
+/// Dictated numbers, in French and in English.
+namespace yada.engine.numbers
+
+/// Each case, then idempotence: running it again on the output changes nothing.
+priv fn check(case: Vec<(str, str)>) -> str {
+    for c in case {
+        let s = normalize(c.0)
+        if s != c.1 { return "${c.0} → $s instead of ${c.1}" }
+        let r = normalize(s)
+        if r != s { return "$s → $r: not idempotent" }
+    }
+    ""
+}
+
+test "numbers: French, 0 to 99" {
+    assert check([
+        ("zéro", "0"),
+        ("deux", "2"),
+        ("neuf", "9"),
+        ("dix", "10"),
+        ("onze", "11"),
+        ("dix-sept", "17"),
+        ("dix neuf", "19"),
+        ("vingt", "20"),
+        ("vingt-cinq", "25"),
+        ("vingt cinq", "25"),
+        ("vingt et un", "21"),
+        ("trente et une", "31"),
+        ("quarante-deux", "42"),
+        ("soixante-dix", "70"),
+        ("soixante et onze", "71"),
+        ("soixante-dix-sept", "77"),
+        ("quatre-vingts", "80"),
+        ("quatre-vingt-un", "81"),
+        ("quatre-vingt-douze", "92"),
+        ("quatre-vingt-dix-neuf", "99"),
+        ("septante-trois", "73"),
+        ("huitante", "80"),
+        ("octante-deux", "82"),
+        ("nonante-neuf", "99"),
+    ]) == ""
+}
+
+test "numbers: French, hundreds and thousands" {
+    assert check([
+        ("cent", "100"),
+        ("cent un", "101"),
+        ("cent vingt-trois", "123"),
+        ("deux cents", "200"),
+        ("neuf cent quatre-vingt-dix-neuf", "999"),
+        ("mille", "1000"),
+        ("deux mille", "2000"),
+        ("quinze mille", "15000"),
+        ("deux mille vingt-six", "2026"),
+        ("mille neuf cent quatre-vingt-dix", "1990"),
+        ("mille neuf cent quatre-vingt-dix-huit", "1998"),
+        ("dix-neuf cent quatre-vingt-dix-huit", "1998"),
+        ("neuf cent quatre-vingt-dix-neuf mille neuf cent quatre-vingt-dix-neuf", "999999"),
+        ("trois millions", "3 millions"),
+        ("un million", "1 million"),
+        ("deux milliards", "2 milliards"),
+        ("un milliard", "1 milliard"),
+        ("deux millions trois cent mille", "2300000"),
+    ]) == ""
+}
+
+test "numbers: English" {
+    assert check([
+        ("zero", "0"),
+        ("seven", "7"),
+        ("twelve", "12"),
+        ("twenty five", "25"),
+        ("twenty-five", "25"),
+        ("twenty-one", "21"),
+        ("ninety nine", "99"),
+        ("one hundred", "100"),
+        ("three hundred and five", "305"),
+        ("two thousand", "2000"),
+        ("two thousand twenty six", "2026"),
+        ("three million", "3 million"),
+        ("three point five", "3.5"),
+        ("one point five", "1.5"),
+        ("I have twenty five tests", "I have 25 tests"),
+    ]) == ""
+}
+
+test "numbers: “un” alone stays in words" {
+    assert check([
+        ("un café et une brioche", "un café et une brioche"),
+        ("c'est un bon test", "c'est un bon test"),
+        ("une fois", "une fois"),
+        ("à un moment", "à un moment"),
+        ("that one is good", "that one is good"),
+        ("a hundred times", "a hundred times"),
+        ("Un jour", "Un jour"),
+        ("l'un et l'autre", "l'un et l'autre"),
+        ("dans une heure", "dans une heure"),
+    ]) == ""
+}
+
+test "numbers: “un” in a compound or with a unit" {
+    assert check([
+        ("vingt et un", "21"),
+        ("trente et une pages", "31 pages"),
+        ("un virgule cinq", "1,5"),
+        ("un pour cent", "1 %"),
+        ("un euro", "1 €"),
+        ("un kilo de pommes", "1 kilo de pommes"),
+        ("une heure trente", "1h30"),
+        ("à une heure", "à 1h"),
+    ]) == ""
+}
+
+test "numbers: decimals" {
+    assert check([
+        ("trois virgule cinq", "3,5"),
+        ("zéro virgule zéro cinq", "0,05"),
+        ("trois virgule quatorze", "3,14"),
+        ("trois point quatorze", "3.14"),
+        ("trois virgule cinq milliards", "3,5 milliards"),
+        ("le web trois point zéro", "le web 3.0"),
+    ]) == ""
+}
+
+test "numbers: hours, euros, percent" {
+    assert check([
+        ("à quatorze heures trente", "à 14h30"),
+        ("à huit heures cinq", "à 8h05"),
+        ("dix heures trente", "10h30"),
+        ("rendez-vous à quatorze heures.", "rendez-vous à 14h."),
+        ("vers dix-huit heures", "vers 18h"),
+        ("jusqu'à vingt-deux heures", "jusqu'à 22h"),
+        ("dix heures et demie", "10h30"),
+        ("ça prend deux heures", "ça prend 2 heures"),
+        ("dans deux heures", "dans 2 heures"),
+        ("deux heures cinq minutes", "2 heures 5 minutes"),
+        ("à 10 heures 30", "à 10h30"),
+        ("vingt-quatre heures sur vingt-quatre", "24 heures sur 24"),
+        ("quinze euros", "15 €"),
+        ("15 euros", "15 €"),
+        ("quinze euros cinquante", "15,50 €"),
+        ("deux euros cinq", "2,05 €"),
+        ("vingt pour cent", "20 %"),
+        ("20 pour cent", "20 %"),
+        ("cent pour cent", "100 %"),
+        ("twenty percent", "20 %"),
+    ]) == ""
+}
+
+test "numbers: punctuation and case" {
+    assert check([
+        ("J'ai trois idées, deux bugs et vingt-cinq tests.", "J'ai 3 idées, 2 bugs et 25 tests."),
+        ("j'en ai trois.", "j'en ai 3."),
+        ("(vingt-cinq)", "(25)"),
+        ("Vingt-cinq personnes", "25 personnes"),
+        ("VINGT-CINQ", "25"),
+        ("« deux »\nquatre", "« 2 »\n4"),
+        ("t trois", "t 3"),
+        ("gpt quatre", "gpt 4"),
+        ("en deux mille vingt-six, stop", "en 2026, stop"),
+    ]) == ""
+}
+
+test "numbers: phrases left in words" {
+    assert check([
+        ("deuxième", "deuxième"),
+        ("troisième étage", "troisième étage"),
+        ("une centaine", "une centaine"),
+        ("un millionnaire", "un millionnaire"),
+        ("un quatre-quarts", "un quatre-quarts"),
+        ("mille mercis", "mille mercis"),
+        ("je te l'ai dit cent fois", "je te l'ai dit cent fois"),
+        ("repartir de zéro", "repartir de zéro"),
+        ("de zéro à dix", "de 0 à 10"),
+        ("quoi de neuf", "quoi de neuf"),
+        ("tout neuf", "tout neuf"),
+        ("tous les deux", "tous les deux"),
+        ("deux trois idées", "deux trois idées"),
+        ("vingt et un trois", "vingt et un trois"),
+        ("mets-le au four", "mets-le au four"),
+        ("un point important", "un point important"),
+        ("Septembre", "Septembre"),
+        ("", ""),
+    ]) == ""
+}

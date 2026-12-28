@@ -1,0 +1,122 @@
+/// Splitting into blocks, on synthetic audio.
+namespace yada.engine.segments
+
+/// Sequence of (speaking, seconds).
+priv fn clip(chunks: Vec<(bool, f64)>) -> Vec<f32> {
+    let v: Vec<f32> = []
+    for m in chunks { v.append_copy(signal(m.0, m.1)) }
+    v
+}
+
+/// Voice (sine) or breath noise. Also used by the worker tests.
+pub fn signal(speaks: bool, s: f64) -> Vec<f32> {
+    let v: Vec<f32> = []
+    for i in 0..(s * RATE.to_f64() + 0.5).to_u64() {
+        v.push(if speaks { 0.3 * std.f64.sin(i.to_f64() * 0.07).to_f32() } else { 0.0005 * ((i % 7).to_f32() - 3.0) })
+    }
+    v
+}
+
+priv fn push_through(mut s: Segmenter, pcm: Vec<f32>, step: u64) -> Vec<Block> {
+    let r: Vec<Block> = []
+    let i: u64 = 0
+    while i < pcm.len() {
+        let j = std.num.min(i + step, pcm.len())
+        for b in s.push_by(pcm.view_of()[i..j]) { r.push(b.clone()) }
+        i = j
+    }
+    r
+}
+
+priv fn seconds(b: Block) -> f64 { b.pcm.len().to_f64() / RATE.to_f64() }
+
+test "segmenter: cuts at a pause after the minimum" {
+    let pcm = clip([(false, 0.5), (true, 23.0), (false, 0.8), (true, 3.0)])
+    let s = Segmenter.new(Segmentation {})
+    let b = push_through(mut s, pcm, 640)
+    assert b.len() == 1
+    assert b[0].speech
+    assert seconds(b[0]) >= 23.5 && seconds(b[0]) < 24.3
+    let .Some(end) = s.finish() else { assert false; return }
+    assert end.speech
+    assert b[0].pcm.len() + end.pcm.len() == pcm.len()
+    assert s.finish().is_none()
+}
+
+test "segmenter: no cut before 22 s" {
+    let s = Segmenter.new(Segmentation {})
+    assert push_through(mut s, clip([(true, 8.0), (false, 1.0), (true, 8.0), (false, 1.0), (true, 3.0), (false, 1.0)]), 640).is_empty()
+    assert s.speech()
+}
+
+test "segmenter: silence alone is not speech" {
+    let s = Segmenter.new(Segmentation {})
+    assert push_through(mut s, signal(false, 3.0), 640).is_empty()
+    assert !s.speech()
+    let .Some(end) = s.finish() else { assert false; return }
+    assert !end.speech
+}
+
+test "segmenter: silence, voice and duration" {
+    let s = Segmenter.new(Segmentation {})
+    let _ = push_through(mut s, clip([(true, 1.0), (false, 0.6)]), 640)
+    assert std.f64.abs(s.silence_s() - 0.6) < 0.03
+    let _ = push_through(mut s, signal(true, 0.1), 640)
+    assert s.silence_s() == 0.0
+
+    let t = Segmenter.new(Segmentation {})
+    let _ = push_through(mut t, clip([(true, 1.0), (false, 0.5)]), 640)
+    let v = t.voice_frames
+    assert v >= 45 && v <= 50
+    assert std.f64.abs(t.duration_s() - 1.5) < 0.000001
+    let _ = push_through(mut t, signal(false, 0.5), 640)
+    assert t.voice_frames == v
+    // A single voice frame is enough, even if silence resumes right away.
+    let _ = push_through(mut t, clip([(true, 0.02), (false, 0.02)]), 640)
+    assert t.voice_frames > v
+    assert t.silence_s() > 0.0
+}
+
+test "segmenter: reading the settings" {
+    assert Segmentation.read(" 0.4, 6 ,20") == .Some(Segmentation { pause: 0.4, min: 6.0, max: 20.0 })
+    for s in ["0.4,6", "a,b,c", "0,6,20", "0.5,30,20", ""] { assert Segmentation.read(s) == .None }
+}
+
+test "segmenter: forced cut before 29.5 s, in the longest pause" {
+    let m: Vec<(bool, f64)> = []
+    for k in 0..24 {
+        m.push((true, 1.7))
+        m.push((false, if k == 12 { 0.55 } else { 0.3 }))
+    }
+    let pcm = clip(m)
+    let s = Segmenter.new(Segmentation {})
+    let b = push_through(mut s, pcm, 640)
+    assert !b.is_empty()
+    assert seconds(b[0]) >= 25.7 && seconds(b[0]) < 26.3
+    let total: u64 = 0
+    for x in b {
+        assert seconds(x) <= 29.52
+        total += x.pcm.len()
+    }
+    if s.finish() is .Some(f) { total += f.pcm.len() }
+    assert total == pcm.len()
+}
+
+test "segmenter: forced cut without any pause, on the quietest frame" {
+    let pcm = signal(true, 30.0)
+    for i in 0..AUDIO_FRAME { pcm.set(320000 + i, 0.1) catch { NotFound { .. } => {} } }
+    let s = Segmenter.new(Segmentation {})
+    let b = push_through(mut s, pcm, 640)
+    assert b.len() == 1
+    assert b[0].pcm.len() == 320000 + AUDIO_FRAME
+}
+
+test "segmenter: same result whatever the size of the frames received" {
+    let pcm = clip([(true, 23.0), (false, 0.8), (true, 23.0), (false, 0.8), (true, 1.0)])
+    let a = Segmenter.new(Segmentation {})
+    let b = Segmenter.new(Segmentation {})
+    let x = push_through(mut a, pcm, 640)
+    let y = push_through(mut b, pcm, 333)
+    assert x.len() == 2
+    assert x == y
+}

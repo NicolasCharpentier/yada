@@ -1,0 +1,27 @@
+/// Animations carry on from one frame to the next, and depend only on time.
+///
+/// Covers every demo scenario and every proof (`yada.scenes`). For the full list of defects:
+/// `yada --capture --numbers --state all,proofs`, and `--continuity` down to the pixel.
+namespace yada.continuity
+
+priv fn all() -> Vec<str> {
+    let o = yada.scenes.names()
+    for n in yada.scenes.proofs() { o.push(n.clone()) }
+    o
+}
+
+priv fn check(th: yada.themes.Theme, cadence: f64) -> str needs { yada.canvas.Native } {
+    let o: Vec<str> = []
+    for name in all() { for s in jumps(name, th, cadence) { o.push(s.clone()) } }
+    std.text.join(o, "\n")
+}
+
+priv fn drift_by(th: yada.themes.Theme) -> str needs { yada.canvas.Native } {
+    let o: Vec<str> = []
+    for name in all() { for s in drifts(name, th) { o.push(s.clone()) } }
+    std.text.join(o, "\n")
+}
+
+test "Gallium moves without jumps at 60 frames per second" { provide { yada.canvas.Native } { assert check(.Gallium, 60.0) == "" } }
+test "Gallium moves without jumps at 120 frames per second" { provide { yada.canvas.Native } { assert check(.Gallium, 120.0) == "" } }
+test "Gallium does not depend on the frame rate" { provide { yada.canvas.Native } { assert drift_by(.Gallium) == "" } }

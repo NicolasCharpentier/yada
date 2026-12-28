@@ -1,0 +1,245 @@
+/// The outlet: Yada's microphone and transcription, offered to the other programs on this Mac.
+/// The protocol is described in `OUTLET.md`.
+///
+/// `Outlet` is pure: it receives client requests and engine replies, and stacks up `Effect`s that
+/// `serve` carries out. The WebSocket server is in `native/outlet.m`.
+namespace yada.outlet
+
+/// Outlet dictations are numbered far from those of `Session`: each side ignores the other's.
+const FIRST: u64 = 1000000000000
+
+/// Error the client asks a simulation to produce.
+@derive(Copy, Eq, Show)
+pub enum Fault { Idle, Busy, Engine }
+
+@derive(Eq, Show)
+pub enum Request {
+    Start { silence_s: f64, wait_s: f64, record: bool }
+    /// A dictation played by `yada.outlet.simulation`, with no microphone or model.
+    Simulate { text: str, silence_s: f64, wait_s: f64, fault: Fault }
+    Stop
+    Cancel
+    /// Connection closed.
+    Left
+}
+
+@derive(Eq, Show)
+pub enum Message {
+    /// Sound is coming in. `ready`: text is too; otherwise the model is loading, and nothing is lost.
+    Listening { ready: bool }
+    Level { v: f32 }
+    Speech
+    /// `stable` then `tentative`, to be joined as is.
+    Text { stable: str, tentative: str }
+    Finalizing
+    Final { text: str, duration_s: f64 }
+    Cancelled
+    /// `end`: the dictation stops there (or never started).
+    Error { code: str, message: str, end: bool }
+}
+
+@derive(Eq, Show)
+pub enum Effect {
+    Record { dictation: u64 }
+    Engine { cmd: yada.contracts.EngineCmd }
+    Say { client: u64, m: Message }
+}
+
+@derive(Eq, Show)
+pub struct Outlet {
+    /// Whoever is dictating; 0: nobody.
+    client: u64 = 0
+    dictation: u64 = FIRST
+    record: bool = false
+    heard: bool = false
+    written: bool = false
+    /// One per client at most. They do not take the engine.
+    simulations: Vec<yada.outlet.simulation.Simulation> = []
+    pub effects: Vec<Effect> = []
+}
+
+pub fn Outlet.new() -> Outlet { Outlet {} }
+
+/// The outlet holds the engine.
+pub fn Outlet.active(p: Outlet) -> bool { p.client != 0 }
+
+priv fn Outlet.say(mut p: Outlet, client: u64, move m: Message) { p.effects.push(.Say { client: client, m: move m }) }
+
+pub fn text(stable: str, tentative: str) -> Message { .Text { stable: stable.clone(), tentative: if stable.is_empty() || tentative.is_empty() { tentative.clone() } else { " $tentative" } } }
+
+pub fn simulated_fault() -> Message { .Error { code: "moteur", message: "Micro indisponible (simulation)", end: true } }
+
+priv fn Outlet.simulated(p: Outlet, client: u64) -> bool {
+    for s in p.simulations { if s.client == client { return true } }
+    false
+}
+
+priv fn Outlet.forget(mut p: Outlet, client: u64) {
+    for s in std.mem.take(mut p.simulations) { if s.client != client { p.simulations.push(s.clone()) } }
+}
+
+/// `end` is false for a client already dictating: its dictation goes on.
+priv fn Outlet.refuse(mut p: Outlet, client: u64) {
+    p.say(client, .Error { code: "occupe", message: "Une dictée est déjà en cours", end: client != p.client && !p.simulated(client) })
+}
+
+/// Advances the simulated dictations.
+pub fn Outlet.simulate(mut p: Outlet, t: f64) {
+    for s in std.mem.take(mut p.simulations) {
+        let rest = s.clone()
+        let said: Vec<Message> = []
+        let continue_ = rest.advance(t, mut said)
+        for m in said { p.say(rest.client, m.clone()) }
+        if continue_ { p.simulations.push(move rest) }
+    }
+}
+
+/// `busy`: a dictation started from the shortcut holds the engine.
+pub fn Outlet.request(mut p: Outlet, client: u64, d: Request, busy: bool) {
+    match d {
+        .Start { silence_s, wait_s, record } => {
+            if busy || p.active() || p.simulated(client) {
+                p.refuse(client)
+                return
+            }
+            p.client = client
+            p.dictation += 1
+            p.record = record
+            p.heard = false
+            p.written = false
+            p.effects.push(.Engine { cmd: .Start { dictation: p.dictation, prefix: "", end: yada.contracts.EndRule { words: false, silence_s: silence_s, wait_s: wait_s } } })
+        }
+        .Simulate { text, silence_s, wait_s, fault } => {
+            if fault == .Busy || client == p.client || p.simulated(client) {
+                p.refuse(client)
+                return
+            }
+            p.simulations.push(yada.outlet.simulation.Simulation.new(client, text, silence_s, wait_s, fault == .Engine))
+        }
+        .Stop if p.simulated(client) => {
+            for s in mut p.simulations { if s.client == client { s.stop = true } }
+        }
+        .Cancel if p.simulated(client) => {
+            p.forget(client)
+            p.say(client, .Cancelled)
+        }
+        .Left if p.simulated(client) => p.forget(client)
+        .Stop => if client == p.client { p.effects.push(.Engine { cmd: .Stop }) }
+        .Cancel => if client == p.client {
+            p.effects.push(.Engine { cmd: .Cancel })
+            p.client = 0
+            p.say(client, .Cancelled)
+        }
+        .Left => if client == p.client {
+            p.effects.push(.Engine { cmd: .Cancel })
+            p.client = 0
+        }
+    }
+}
+
+/// `ready`: the preview model is loaded.
+pub fn Outlet.engine(mut p: Outlet, r: yada.contracts.Reply, ready: bool) {
+    if !p.active() || r.dictation != p.dictation { return }
+    let c = p.client
+    match r.e {
+        .Models { .. } => {}
+        .Level { v } => {
+            if !p.heard {
+                p.heard = true
+                p.say(c, .Listening { ready: ready })
+            }
+            p.say(c, .Level { v: v })
+        }
+        .Speech => p.say(c, .Speech)
+        .Transcription { stable, tentative } => {
+            // The engine announces an empty text at the start.
+            if !p.written && stable.is_empty() && tentative.is_empty() { return }
+            p.written = true
+            p.say(c, text(stable, tentative))
+        }
+        .Finalizing { .. } => p.say(c, .Finalizing)
+        .Stopped { text, duration_s } | .Validated { text, duration_s } => {
+            p.client = 0
+            if p.record { p.effects.push(.Record { dictation: p.dictation }) }
+            p.say(c, .Final { text: text.clone(), duration_s: duration_s })
+        }
+        .Error { message } => p.say(c, .Error { code: "moteur", message: message.clone(), end: false })
+        .Failure { message } => {
+            p.client = 0
+            // The engine keeps enough to answer a `Stop`: make it forget.
+            p.effects.push(.Engine { cmd: .Cancel })
+            p.say(c, .Error { code: "moteur", message: message.clone(), end: true })
+        }
+    }
+}
+
+// ---- Server -----------------------------------------------------------------------------------
+
+/// `native/outlet.m`. Nothing in it blocks.
+pub shareable extern service Native {
+    /// Listens on 127.0.0.1 and stores the address and token in `file`.
+    fn open(port: u32, file: [u8]) = "yr_open"
+    /// Next request: 0 none, 1 start, 2 stop, 3 cancel, 4 left, 5 simulate, 6 start with audio.
+    /// `n`: client, silence and wait in milliseconds, error to simulate (1 busy, 2 engine), length of
+    /// the text to simulate, which is placed in `o`.
+    fn next(mut n: [i64], mut o: [u8]) -> u32 = "yr_next"
+    fn say(client: u64, category: u32, a: [u8], b: [u8], x: f64) = "yr_say"
+    /// Keeps macOS from putting the app to sleep, since it has no window on screen. `simulated`: also
+    /// wakes the loop every 40 ms, since no engine does.
+    fn wake(is_active: u32, simulated: u32) = "yr_wake"
+    fn record(dictation: u64) = "yr_record"
+    fn beep() = "yr_beep"
+}
+
+/// Maximum size of a message, which its text cannot exceed (`MAX_SIZE` in `outlet.m`).
+const MAX_TEXT: u64 = 4096
+
+priv fn next() -> Option<(u64, Request)> needs { Native } {
+    let n: Vec<i64> = [0, 0, 0, 0, 0]
+    let o: Vec<u8> = Vec.filled<u8>(MAX_TEXT, 0)
+    let category = Native.next(mut n.items.slice_mut(0, 5), mut o.items.slice_mut(0, MAX_TEXT))
+    let d: Request = match category {
+        1 | 6 => .Start { record: category == 6, silence_s: n[1].to_f64() / 1000.0, wait_s: n[2].to_f64() / 1000.0 }
+        2 => .Stop
+        3 => .Cancel
+        4 => .Left
+        5 => .Simulate {
+            text: std.text.from_utf8_lossy(o.view_of()[0..n[4].to_u64()])
+            silence_s: n[1].to_f64() / 1000.0
+            wait_s: n[2].to_f64() / 1000.0
+            fault: match n[3] { 1 => .Busy, 2 => .Engine, _ => .Idle }
+        }
+        _ => return .None
+    }
+    .Some((n[0].to_u64(), d))
+}
+
+/// The categories are those of `yr_say`.
+priv fn write(c: u64, m: Message) needs { Native } {
+    match m {
+        .Listening { ready } => Native.say(c, 1, "", "", if ready { 1.0 } else { 0.0 })
+        .Level { v } => Native.say(c, 2, "", "", v.to_f64())
+        .Speech => Native.say(c, 3, "", "", 0.0)
+        .Text { stable, tentative } => Native.say(c, 4, stable, tentative, 0.0)
+        .Finalizing => Native.say(c, 5, "", "", 0.0)
+        .Final { text, duration_s } => Native.say(c, 6, text, "", duration_s)
+        .Cancelled => Native.say(c, 7, "", "", 0.0)
+        .Error { code, message, end } => Native.say(c, 8, code, message, if end { 1.0 } else { 0.0 })
+    }
+}
+
+/// One loop turn: reads the requests, carries out the effects.
+pub fn serve(mut p: Outlet, busy: bool, engine: std.sync.Channel<yada.contracts.EngineCmd>, t: f64) needs { Native } {
+    while next() is .Some(x) { p.request(x.0, x.1, busy) }
+    p.simulate(t)
+    // Before the microphone starts, and after it closes.
+    let simulated = !p.simulations.is_empty()
+    Native.wake(if p.active() || simulated { 1 } else { 0 }, if simulated { 1 } else { 0 })
+    for e in std.mem.take(mut p.effects) {
+        match e {
+            .Record { dictation } => Native.record(dictation)
+            .Engine { cmd } => { let _ = engine.try_send(cmd.clone()) }
+            .Say { client, m } => write(client, m)
+        }
+    }
+}

@@ -1,0 +1,66 @@
+/// Animation curves, as functions of time only: a frame redraws identically.
+namespace yada.curves
+
+pub fn sat(x: f32) -> f32 { std.f32.min(std.f32.max(x, 0.0), 1.0) }
+
+pub fn lerp(a: f32, b: f32, k: f32) -> f32 { a + (b - a) * k }
+
+/// Gentle passage from 0 to 1 between `e0` and `e1`.
+pub fn gentle(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = sat((x - e0) / (e1 - e0))
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Fast start, settled arrival (cubic).
+pub fn laid(x: f32) -> f32 { let i = 1.0 - sat(x); 1.0 - i * i * i }
+
+/// Response of a spring released at `t = 0`: period in seconds, damping `zeta` (1: no bounce; 0.6: clear
+/// bounce). Returns 0 before, tends to 1.
+pub fn spring(t: f32, period: f32, zeta: f32) -> f32 {
+    if t <= 0.0 { return 0.0 }
+    let w = std.f32.TAU / std.f32.max(period, 0.01)
+    if zeta < 1.0 {
+        let wd = w * std.f32.sqrt(1.0 - zeta * zeta)
+        1.0 - std.f32.exp(-zeta * w * t) * (std.f32.cos(wd * t) + zeta * w / wd * std.f32.sin(wd * t))
+    } else {
+        1.0 - std.f32.exp(-w * t) * (1.0 + w * t)
+    }
+}
+
+/// Spring whose target may change along the way (panel height, scrolling).
+@derive(Copy, Eq, Show)
+pub struct Spring { pub x: f32 = 0.0, pub v: f32 = 0.0, pub target: f32 = 0.0, pub t: f64 = -100.0 }
+
+pub fn Spring.align(mut r: Spring, x: f32, t: f64) { r = Spring { x: x, v: 0.0, target: x, t: t } }
+
+/// Advances to `t` with the exact solution of the oscillator: the result does not depend on the number of
+/// frames, and a target moved along the way keeps position and velocity.
+pub fn Spring.advance(mut r: Spring, t: f64, period: f32, zeta: f32) {
+    if t <= r.t { return }
+    let dt = (t - r.t).to_f32()
+    r.t = t
+    let w = std.f32.TAU / period
+    let d = r.x - r.target
+    if d == 0.0 && r.v == 0.0 { return }
+    if zeta < 1.0 {
+        let wd = w * std.f32.sqrt(1.0 - zeta * zeta)
+        let k = std.f32.exp(-zeta * w * dt)
+        let c = std.f32.cos(wd * dt)
+        let s = std.f32.sin(wd * dt)
+        let b = (r.v + zeta * w * d) / wd
+        r.x = r.target + k * (d * c + b * s)
+        r.v = k * (r.v * c - (zeta * w * b + wd * d) * s)
+    } else {
+        let k = std.f32.exp(-w * dt)
+        let b = r.v + w * d
+        r.x = r.target + k * (d + b * dt)
+        r.v = k * (r.v - w * b * dt)
+    }
+    // Arrived: nothing left to compute.
+    if std.f32.abs(r.x - r.target) < 0.0004 && std.f32.abs(r.v) < 0.002 {
+        r.x = r.target
+        r.v = 0.0
+    }
+}
+
+pub fn Spring.animated(r: Spring) -> bool { std.f32.abs(r.x - r.target) > 0.004 || std.f32.abs(r.v) > 0.02 }

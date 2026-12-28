@@ -1,0 +1,370 @@
+/// The "gallium" theme: engraved Gallium. A drop of mirror metal listens at the bottom of the screen; at
+/// the first word it spreads and cools into a panel where the dictation is engraved, light while it is
+/// tentative, deep once validated. On sending, the metal melts again and runs to the caret.
+/// Everything is computed from the dates in `State`. The permissions screen is in `permissions.blood`.
+namespace yada.themes.gallium
+
+/// Half width of the open panel: 292 pt column and 24 pt margins.
+const HALF_W: f32 = 170.0
+const COLUMN: f32 = 292.0
+const MARGIN_X: f32 = 24.0
+/// Text margin, top and bottom.
+const MARGIN: f32 = 16.0
+const LH: f32 = 23.0
+/// Row of engraved actions in editing.
+const ROW: f32 = 32.0
+
+/// Gestures are written in nominal time (the mockup's) and played faster.
+const SEND_SPEED: f32 = 1.6
+const OPENING_SPEED: f32 = 1.6
+const IMPACT: f32 = 0.96
+const FADE: f32 = 0.085
+const COPIED: f32 = 1.64
+/// Duration of a validation glint across the face.
+const PASSAGE: f32 = 0.55
+/// The first word is engraved once the face has cooled on the left.
+const FIRST_WORD_DELAY: f32 = 0.45 / OPENING_SPEED
+/// The actions are engraved after editing starts (Annuler, then Insérer 90 ms later).
+const ACTIONS_DELAY: f32 = 0.27
+
+priv fn avenir(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { family: "Avenir Next", size: size, weight: weight } }
+
+/// "ANNULER" in label capitals, slightly spaced.
+const SPACING: f32 = 0.87
+
+priv fn label() -> yada.canvas.Typeface { yada.canvas.Typeface { letter_spacing: SPACING, ..avenir(10.5, 600.0) } }
+
+pub fn layout() -> yada.contracts.Layout {
+    yada.contracts.Layout { bold: avenir(15.5, 600.0), regular: avenir(15.5, 500.0), column: COLUMN, line_spacing: LH, dictation_lines: 3, editing_lines: 8 }
+}
+
+pub fn cadence() -> yada.contracts.Cadence {
+    yada.contracts.Cadence { impact: IMPACT / SEND_SPEED, sending: (IMPACT + FADE) / SEND_SPEED, copied: COPIED / SEND_SPEED, cancellation: 0.045 }
+}
+
+// ---- The metal --------------------------------------------------------------------------------
+
+/// Shape and material of the metal at the current instant, in window coordinates.
+@derive(Copy)
+priv struct Gesture { cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, opening: f32, alpha: f32, tilt: f32, editing: f32 }
+
+/// Nominal time since the sending or the copy; negative before.
+priv fn send_time(e: yada.state.State) -> f32 { if e.phase is .Sending | .Copied { std.f32.max(e.age(), 0.0) * SEND_SPEED } else { -1.0 } }
+
+/// Action row: 0 absent, 1 engraved.
+priv fn row(e: yada.state.State) -> f32 { e.edit_spring(0.5, 0.84) * (1.0 - yada.curves.gentle(0.16, 0.46, send_time(e))) }
+
+priv fn gesture(e: yada.state.State) -> Gesture {
+    let ta = (e.t - e.appeared_at).to_f32()
+    let x0 = e.l * 0.5
+    let bottom0 = e.h - e.bottom_margin
+    let v = e.level
+    let birth = yada.curves.spring(ta, 0.42, 0.58)
+    let d = if e.opened_at.is_some() { e.from(e.opened_at) * OPENING_SPEED } else { 0.0 }
+    let ouv = yada.curves.gentle(0.0, 0.5, d)
+    let editing = row(e)
+    let height = (LH * e.lines.x + 2.0 * MARGIN + ROW * editing) * 0.5
+    let l = yada.curves.lerp((27.0 + 6.0 * v) * birth, HALF_W, ouv)
+    let h = yada.curves.lerp((24.5 - 1.5 * v) * birth, height, ouv)
+    let y = yada.curves.lerp(bottom0 + 18.0 - 47.0 * birth - 3.0 * v, bottom0 - 6.0 * editing - height, ouv)
+    let g = Gesture { cx: x0, cy: y, dl: l, dh: h, cold: yada.curves.gentle(0.13, 0.69, d), opening: ouv, alpha: yada.curves.gentle(0.0, 0.09, ta), tilt: 0.0, editing: editing }
+    let te = send_time(e)
+    if te < 0.0 { return g }
+
+    // The engraving fades, the metal melts back into a mirror and gathers into a drop above its place,
+    // then runs to the caret while stretching and ends as a needle.
+    let y_resume = bottom0 - 36.0
+    let resume = yada.curves.gentle(0.19, 0.51, te)
+    let font = yada.curves.gentle(0.15, 0.47, te)
+    let end = yada.curves.gentle(IMPACT, IMPACT + FADE, te)
+    let rl: f32 = 0.0
+    let rh: f32 = 23.0
+    if e.target is .Some(c) {
+        let flight = yada.curves.gentle(0.48, IMPACT, te)
+        let arc = 4.0 * flight * (1.0 - flight)
+        // The path bulges outwards: to the right for a target on the left, and vice versa.
+        let direction: f32 = if c.x <= x0 { 1.0 } else { -1.0 }
+        let tip = yada.curves.gentle(IMPACT - 0.09, IMPACT + 0.005, te)
+        // Tilt along the tangent of the path, brought back within a quarter turn.
+        let dx = c.x - x0 + 152.0 * direction * (1.0 - 2.0 * flight)
+        let dy = c.y - y_resume - 108.0 * (1.0 - 2.0 * flight)
+        let slope = std.f32.atan2(-dy, -dx)
+        if slope > std.f32.TAU * 0.25 { slope -= std.f32.TAU * 0.5 } else if slope < -std.f32.TAU * 0.25 { slope += std.f32.TAU * 0.5 }
+        g.tilt = slope * yada.curves.gentle(0.0, 0.31, flight) * (1.0 - yada.curves.gentle(0.82, 1.0, flight))
+        g.cx = yada.curves.lerp(x0, c.x, flight) + arc * 38.0 * direction
+        g.cy = yada.curves.lerp(yada.curves.lerp(y, y_resume, resume), c.y, flight) - arc * 27.0
+        rl = yada.curves.lerp(23.0 - 15.0 * flight + arc * 14.0, 1.1, tip)
+        rh = yada.curves.lerp(19.0 - 12.0 * flight - arc * 3.0, c.half_h, tip)
+    } else {
+        // No field: a small cold piece bears "Texte copié", then melts on the spot.
+        font = yada.curves.gentle(1.335, 1.5, te)
+        end = yada.curves.gentle(1.41, 1.62, te)
+        g.cy = yada.curves.lerp(y, y_resume, resume)
+        rl = yada.curves.lerp(79.0, 18.0, font)
+    }
+    g.dl = yada.curves.lerp(l, rl, resume) * (1.0 - end)
+    g.dh = yada.curves.lerp(h, rh, resume) * (1.0 - end)
+    g.cold *= 1.0 - font
+    g.opening *= 1.0 - font
+    g.alpha *= 1.0 - end
+    g
+}
+
+/// Progress 0..1 of a validation glint.
+priv fn passage(e: yada.state.State, date: f64) -> f32 { yada.curves.gentle(0.0, PASSAGE, (e.t - date).to_f32()) }
+
+/// Place of the shader layer: it follows the metal, so as not to process the whole screen.
+priv fn sublayer(e: yada.state.State, g: Gesture) -> yada.canvas.Rect {
+    let l = 2.0 * HALF_W + 108.0
+    let h = std.f32.max(2.0 * g.dh + 112.0, 224.0)
+    yada.canvas.Rect {
+        x: std.f32.min(std.f32.max(std.f32.round(g.cx - l * 0.5), 0.0), std.f32.max(e.l - l, 0.0))
+        y: std.f32.min(std.f32.max(std.f32.round(g.cy - h * 0.5), 0.0), std.f32.max(e.h - h, 0.0))
+        l: l
+        h: h
+    }
+}
+
+priv fn metal(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas) {
+    let r = sublayer(e, g)
+    let v = e.validations()
+    let phases: Vec<f32> = [1.0, 1.0, 1.0]
+    for i in 0..v.len() { phases[i] = passage(e, v[i]) }
+    let end = e.finish_eased(0.0, 1.0)
+    // Time of the waves, and time of the ridges, frozen while the plate is cold.
+    let liquid = (e.t - e.appeared_at).to_f32()
+    let ridges = liquid
+    if e.opened_at is .Some(o) {
+        ridges = std.f32.min(liquid, (o - e.appeared_at).to_f32() + 0.7)
+        if e.sent_at.is_some() { ridges += std.f32.max(e.from(e.sent_at), 0.0) }
+    }
+    t.layer("gallium.body", r, [g.cx, g.cy, g.dl, g.dh, g.cold, g.opening, g.alpha, e.level, g.tilt, end, phases[0], phases[1], phases[2], liquid, ridges, r.x, r.y, e.dark])
+}
+
+// ---- The engraving ----------------------------------------------------------------------------
+
+/// How far the chisel is: frame uncovered from left to right, `r` from 0 to 1.
+@derive(Copy)
+priv struct Chisel { x: f32 = 0.0, l: f32 = 1.0, r: f32 = 1.0 }
+
+/// Line of a text block: the gradient of the hollow runs over the whole block.
+@derive(Copy)
+priv struct Block { line: f32 = 0.0, lines: f32 = 1.0 }
+
+/// Baseline within a line `lh` high, rounded to the half point.
+pub fn baseline(typeface: yada.canvas.Typeface, lh: f32) -> f32 needs { yada.canvas.Native } {
+    let k = yada.canvas.metrics(typeface)
+    let a = std.f32.round(2.0 * k.ascending)
+    (std.f32.floor((2.0 * lh - a - std.f32.round(2.0 * k.falling)) * 0.5) + a) * 0.5
+}
+
+/// Engraved text; `x, y`: top left corner of a line `lh` high. `p`: depth, from 0 light (revisable) to 1
+/// (settled).
+priv fn engrave(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, typeface: yada.canvas.Typeface, lh: f32, p: f32, o: f32, night: f32, b: Chisel = Chisel {}, c: Block = Block {}) needs { yada.canvas.Native } {
+    if o <= 0.0 || b.r <= 0.0 { return }
+    let base = baseline(typeface, lh)
+    t.text_with("gallium.engraved", s, x, y + base, typeface, [p, o, night, b.r, b.x - x, b.l, base, typeface.size, c.line * lh, c.lines * lh], yada.words.pose(x, y + base))
+}
+
+/// The tip of the chisel: a thin stroke of light at the edge of what has just been engraved.
+priv fn tip(mut t: yada.canvas.Canvas, b: Chisel, y: f32, h: f32, o: f32) {
+    if b.r <= 0.0 || b.r >= 1.0 { return }
+    let sparkle = std.f32.min(b.r * 8.0, 1.0) * std.f32.min(1.0 - b.r, 0.25) * 4.0
+    let c = yada.canvas.hex(0xFFFFFF, 0.77 * sparkle * o)
+    t.flat_rect(yada.canvas.Rect { x: b.x + b.l * b.r - 0.8, y: y + h * 0.28, l: 1.0, h: h * 0.5 }, 0.5, c, c)
+}
+
+// ---- The dictation ----------------------------------------------------------------------------
+
+/// Each word is engraved with the chisel as it arrives, light, then deepens in place right behind the
+/// glint of its validation.
+priv fn dictation(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas, x0: f32, y0: f32, a: f32) needs { yada.canvas.Native } {
+    if a <= 0.0 { return }
+    let m = layout()
+    let floor_level = if e.opened_at is .Some(o) { o + FIRST_WORD_DELAY.to_f64() } else { e.t }
+    let edited = e.edit_eased(0.0, 0.5)
+    // Clipped to the face, so that the outgoing line slides under the edge.
+    t.clip(yada.canvas.Rect { x: x0 - 2.0, y: y0 - 3.0, l: COLUMN + 12.0, h: e.lines.x * LH + 6.0 })
+    for w in e.leaving { word(e, w, g, mut t, x0, y0, a, floor_level, edited) }
+    for w in e.words { word(e, w, g, mut t, x0, y0, a, floor_level, edited) }
+    t.without_clip()
+}
+
+priv fn word(e: yada.state.State, w: yada.words.Word, g: Gesture, mut t: yada.canvas.Canvas, x0: f32, y0: f32, a: f32, floor_level: f64, edited: f32) needs { yada.canvas.Native } {
+    let m = layout()
+    let rank = w.line.to_f32() - e.scrolled.x
+    let o = a * yada.words.at_edge(rank, e.lines.x) * w.presence(e.t)
+    let arrival = yada.curves.gentle(0.0, 0.12, (e.t - std.f64.max(w.start, floor_level)).to_f32())
+    if o <= 0.0 || arrival <= 0.0 { return }
+    let p: f32 = 0.0
+    if w.validated is .Some(d) {
+        p = if (e.t - d).to_f32() > PASSAGE + 0.2 { 1.0 } else { yada.curves.gentle(-6.0, 30.0, g.cx + HALF_W * (3.0 * passage(e, d) - 1.5) - (x0 + w.x + w.regular_l * 0.5)) }
+    }
+    if w.change() { if w.validated is .Some(d) { p = std.f32.max(p, yada.curves.gentle(0.0, 0.14, (e.t - d).to_f32())) } }
+    let xw = x0 + w.x
+    let y = y0 + rank * LH
+    let c = block(e, rank, edited)
+    if p < 1.0 {
+        // The thin stroke holds until the deep one has taken over: the word does not turn pale.
+        let q = o * (1.0 - yada.curves.gentle(0.3, 1.0, p))
+        let b = Chisel { x: xw, l: w.regular_l, r: arrival }
+        engrave(mut t, if w.raw.is_empty() { w.text.clone() } else { w.raw.clone() }, xw, y, m.regular, LH, 0.0, q, e.dark, b, c)
+        tip(mut t, b, y, LH, q)
+    }
+    if p > 0.0 { engrave(mut t, w.text, xw, y, m.bold, LH, 1.0, o * yada.curves.gentle(0.0, 0.7, p), e.dark, Chisel { x: xw, l: w.l, r: arrival }, c) }
+}
+
+/// In editing the gradient of the hollow runs over the whole visible block; before, over each line.
+priv fn block(e: yada.state.State, rank: f32, edited: f32) -> Block { Block { line: rank * edited, lines: yada.curves.lerp(1.0, e.lines.x, edited) } }
+
+/// Engraved paragraph (error).
+priv fn message(s: str, mut t: yada.canvas.Canvas, x: f32, y: f32, o: f32, night: f32) needs { yada.canvas.Native } {
+    let m = layout()
+    let d = yada.canvas.cut_text(s, m.bold, COLUMN)
+    for i in 0..std.num.min(d.len(), m.editing_lines) {
+        let end = if i + 1 < d.len() { d[i + 1].to_u64() } else { s.len() }
+        engrave(mut t, s[d[i].to_u64()..end].trim(), x, y + i.to_f32() * LH, m.bold, LH, 1.0, o, night, Chisel {}, Block { line: i.to_f32(), lines: d.len().to_f32() })
+    }
+}
+
+// ---- Editing ----------------------------------------------------------------------------------
+
+/// The field, engraved deep. The selection is a colorless flat, the cursor an engraved slit.
+priv fn field(e: yada.state.State, mut t: yada.canvas.Canvas, x: f32, y: f32, o: f32) needs { yada.canvas.Native } {
+    let m = layout()
+    let ed = e.editor
+    let seen = ed.displayed()
+    let (a, b) = ed.selection()
+    let flat_face = yada.canvas.hex(0x1B2028, 0.16 * o).to(yada.canvas.hex(0xFFFFFF, 0.075 * o), e.dark)
+    let slit = yada.canvas.hex(0x191C21, o).to(yada.canvas.hex(0xDCE0E5, o), e.dark)
+    if o <= 0.0 { return }
+    t.clip(yada.canvas.Rect { x: x - 2.0, y: y - 3.0, l: COLUMN + 12.0, h: e.lines.x * LH + 6.0 })
+    let c = if ed.composed.is_empty() { ed.cursor } else { a + ed.composed.len() }
+    let ic = ed.line_of(c)
+    for i in 0..ed.lines.len() {
+        let l = ed.lines[i]
+        let rank = i.to_f32() - e.scrolled.x
+        if rank <= -1.0 || rank >= e.lines.x || l.end > seen.len() { continue }
+        let yl = y + rank * LH
+        let text = seen[l.start..l.end].clone()
+        if ed.composed.is_empty() && a < b && a < l.end && b > l.start {
+            let g = yada.canvas.abscissa(text, m.bold, std.num.max(a, l.start) - l.start)
+            let d = yada.canvas.abscissa(text, m.bold, std.num.min(b, l.end) - l.start)
+            t.flat_rect(yada.canvas.Rect { x: x + g, y: yl, l: d - g, h: LH }, 2.0, flat_face, flat_face)
+        }
+        if i != ic || c < l.start { continue }
+        let xc = x + yada.canvas.abscissa(text, m.bold, std.num.min(c, l.end) - l.start)
+        if !ed.composed.is_empty() {
+            let g = x + yada.canvas.abscissa(text, m.bold, std.num.max(a, l.start) - l.start)
+            t.flat_rect(yada.canvas.Rect { x: g, y: yl + LH - 1.0, l: xc - g, h: 1.0 }, 0.0, slit, slit)
+        }
+        if a == b || !ed.composed.is_empty() {
+            let k = if e.phase is .Editing { yada.drawing.blinks(e) } else { 0.0 }
+            if k > 0.0 { t.flat_rect(yada.canvas.Rect { x: xc, y: yl + 0.1 * LH, l: 1.5, h: 0.8 * LH }, 0.0, slit.with_alpha(o * k), slit.with_alpha(o * k)) }
+        }
+    }
+    let edited = e.edit_eased(0.0, 0.5)
+    for w in ed.words {
+        let rank = w.line.to_f32() - e.scrolled.x
+        engrave(mut t, w.text, x + w.x, y + rank * LH, m.bold, LH, 1.0, o * yada.words.at_edge(rank, e.lines.x), e.dark, Chisel {}, block(e, rank, edited))
+    }
+    t.without_clip()
+}
+
+/// Labels of the action row and their place.
+@derive(Copy)
+priv struct Actions { cancel: yada.canvas.Rect, esc_x: f32, insert: yada.canvas.Rect, entry_x: f32 }
+
+priv fn verb(e: yada.state.State) -> str { if e.target.is_some() { "Insérer" } else { "Copier" } }
+
+priv fn actions_place(e: yada.state.State, g: Gesture) -> Actions needs { yada.canvas.Native } {
+    let left = g.cx - HALF_W + MARGIN_X
+    let right = g.cx + HALF_W - 20.0
+    let cy = g.cy + g.dh - MARGIN - 9.0
+    let la = yada.canvas.measure("ANNULER", label()) - SPACING + 6.0
+    let li = yada.canvas.measure(verb(e), avenir(13.0, 600.0)) + 7.0
+    let l = li + yada.canvas.measure("↵", avenir(13.0, 600.0))
+    Actions {
+        cancel: yada.canvas.Rect { x: left, y: cy - 8.0, l: la + yada.canvas.measure("esc", avenir(10.5, 500.0)), h: 16.0 }
+        esc_x: yada.words.half(left + la)
+        insert: yada.canvas.Rect { x: yada.words.half(right - l), y: cy - 9.0, l: l, h: 18.0 }
+        entry_x: yada.words.half(right - l + li)
+    }
+}
+
+/// "ANNULER esc" in label capitals, "Insérer ↵" or "Copier ↵", engraved with the chisel.
+priv fn actions(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas, a: f32) needs { yada.canvas.Native } {
+    let z = actions_place(e, g)
+    let te = send_time(e)
+    // Enter pressed: the label sinks by half a point.
+    let press = 0.5 * yada.curves.gentle(0.0, 0.07, te) * (1.0 - yada.curves.gentle(0.07, 0.15, te))
+    let b = Chisel { x: z.cancel.x, l: z.cancel.l, r: e.edit_held(ACTIONS_DELAY, ACTIONS_DELAY + 0.30, 0.2) }
+    engrave(mut t, "ANNULER", z.cancel.x, z.cancel.y, label(), 16.0, 0.92, a, e.dark, b)
+    engrave(mut t, "esc", z.esc_x, z.cancel.y, avenir(10.5, 500.0), 16.0, 0.85, a, e.dark, b)
+    tip(mut t, b, z.cancel.y, 16.0, a)
+    let c = Chisel { x: z.insert.x, l: z.insert.l, r: e.edit_held(ACTIONS_DELAY + 0.09, ACTIONS_DELAY + 0.39, 0.2) }
+    engrave(mut t, verb(e), z.insert.x, z.insert.y + press, avenir(13.0, 600.0), 18.5, 1.0, a, e.dark, c)
+    engrave(mut t, "↵", z.entry_x, z.insert.y + press, avenir(13.0, 600.0), 18.5, 1.0, a, e.dark, c)
+    tip(mut t, c, z.insert.y, 18.0, a)
+}
+
+/// No field: "Texte copié" is engraved in the small cooled piece.
+priv fn copied_text(g: Gesture, mut t: yada.canvas.Canvas, te: f32, night: f32) needs { yada.canvas.Native } {
+    let f = avenir(14.0, 600.0)
+    let l = yada.canvas.measure("Texte copié", f)
+    let b = Chisel { x: yada.words.half(g.cx - l * 0.5), l: l, r: yada.curves.gentle(0.44, 0.70, te) }
+    let o = 1.0 - yada.curves.gentle(1.21, 1.35, te)
+    engrave(mut t, "Texte copié", b.x, g.cy - 10.0, f, 19.5, 1.0, o, night, b)
+    tip(mut t, b, g.cy - 10.0, 20.0, o)
+}
+
+// ---- Theme contract ---------------------------------------------------------------------------
+
+pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    let g = gesture(e)
+    if g.alpha <= 0.002 { return }
+    // Escape: the whole panel fades out as one.
+    let withdrawal = e.phase is .Cancellation
+    if withdrawal { t.group(sublayer(e, g)) }
+    metal(e, g, mut t)
+    engrave_face(e, g, mut t)
+    if withdrawal { t.finish_group(1.0 - yada.curves.sat(e.age() / cadence().cancellation)) }
+}
+
+priv fn engrave_face(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    let te = send_time(e)
+    if e.phase is .Copied && te >= 0.44 {
+        copied_text(g, mut t, te, e.dark)
+        return
+    }
+    // The text fades out at the start of the sending.
+    let a = 1.0 - yada.curves.gentle(0.11, 0.23, te)
+    if a <= 0.0 || e.opened_at.is_none() || e.from(e.opened_at) < FIRST_WORD_DELAY * 0.5 { return }
+    let x = g.cx - HALF_W + MARGIN_X
+    let y = g.cy - g.dh + MARGIN
+    for q in e.messages {
+        // A loading hint is not dictation yet: light, attenuated engraving.
+        if q.error { message(q.text, mut t, x, y, a * q.presence(e.t, 0.12, 0.30, 0.16), e.dark) } else { engrave(mut t, q.text, x, y, layout().regular, LH, 0.0, a * 0.7 * q.presence(e.t, 0.12, 0.40, 0.16), e.dark) }
+    }
+    let k = e.field()
+    dictation(e, g, mut t, x, y, a * (1.0 - k) * yada.curves.sat(1.0 - 2.5 * e.in_error(0.3)))
+    field(e, mut t, x, y, a * k)
+    if g.editing > 0.01 { actions(e, g, mut t, a) }
+}
+
+pub fn zones(e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Native } {
+    let g = gesture(e)
+    let a = actions_place(e, g)
+    yada.contracts.Zones {
+        panel: yada.canvas.Rect { x: g.cx - g.dl, y: g.cy - g.dh, l: 2.0 * g.dl, h: 2.0 * g.dh }
+        text: yada.canvas.Rect { x: g.cx - HALF_W + MARGIN_X, y: g.cy - g.dh + MARGIN, l: COLUMN, h: LH * e.lines.x }
+        cancel: a.cancel
+        validate: a.insert
+    }
+}
+
+pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } { yada.themes.gallium.permissions.draw(e, mut t) }
+
+pub fn permissions_zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } { yada.themes.gallium.permissions.zones(e) }
+
+pub fn interface(e: yada.state.State, mut v: ui.View<yada.Msg>) {}

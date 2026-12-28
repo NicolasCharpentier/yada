@@ -1,0 +1,87 @@
+/// End words "stop" and "valide": detected after a silence, removed from the final text.
+namespace yada.engine.end_words
+
+/// Silence that confirms the end word. Long enough for a hesitation in mid-sentence:
+/// "le MVP est clairement valide… à une distinction près".
+pub const SILENCE_S: f64 = 1.2
+
+/// Punctuation, quotes and spaces that may surround an end word.
+const AROUND: str = " \t\n\r\u{a0}\u{202f}.!?,;:…\"'«»“”‘’)(-–—"
+/// What goes away with the end word. Final punctuation (`.`, `!`, `?`, `…`) stays.
+const WITH: str = " \t\n\r\u{a0}\u{202f},;:-–—«\"“('‘"
+
+/// Length of `s` without the trailing characters found in `withdrawn`.
+priv fn no_end(s: str, withdrawn: str) -> u64 {
+    let end = s.len()
+    while end > 0 {
+        let start = std.text.char_start_before(s, end)
+        if !withdrawn.contains(s[start..end]) { break }
+        end = start
+    }
+    end
+}
+
+/// A character that extends a word: "autostop", "auto-stop" and "invalide" end nothing.
+priv fn in_word(c: std.text.Char) -> bool { std.text.is_alphanumeric(c) || c == 45 || c == 95 }
+
+/// The end word that closes the text, and the byte where it starts.
+priv fn final_word(text: str) -> Option<(yada.contracts.EndWord, u64)> {
+    let end = no_end(text, AROUND)
+    let start = end
+    while start > 0 {
+        let d = std.text.char_start_before(text, start)
+        if !in_word(std.text.decode_char(text, d).c) { break }
+        start = d
+    }
+    let word = std.text.lower(text[start..end])
+    if word == "stop" { return .Some((.Stop, start)) }
+    if word == "valide" { return .Some((.Validated, start)) }
+    .None
+}
+
+pub fn ends_with_word(text: str) -> Option<yada.contracts.EndWord> { if final_word(text) is .Some(m) { .Some(m.0) } else { .None } }
+
+/// A dictation ends only once.
+@derive(Eq, Show)
+pub struct Detector { pub triggers: bool = false }
+
+/// `hypothesis`: latest known text; `silence_s`: current silence.
+pub fn Detector.check(mut d: Detector, hypothesis: str, silence_s: f64) -> Option<yada.contracts.EndWord> {
+    if d.triggers || silence_s < SILENCE_S { return .None }
+    let m = ends_with_word(hypothesis)
+    d.triggers = m.is_some()
+    m
+}
+
+/// Removes the end word and its punctuation, along with the comma or space before it.
+pub fn withdraw(text: str, word: yada.contracts.EndWord) -> str {
+    if final_word(text) is .Some(m) && m.0 == word { return text[0..no_end(text[0..m.1], WITH)].clone() }
+    std.text.trim_end(text)
+}
+
+/// No words found despite some voice, or noise: this delay is added to `wait_s`.
+const VOICE_WITHOUT_WORD_S: f64 = 2.0
+
+/// Where a dictation that must end by itself stands.
+@derive(Copy, Eq, Show)
+pub struct Calm {
+    /// Voice has been heard; text is displayed; the preview has read all the audio.
+    pub speaks: bool = false
+    pub written: bool = false
+    pub up_to_date: bool = true
+    pub listening_s: f64 = 0.0
+    pub silence_s: f64 = 0.0
+    /// Audio received since the preview last changed.
+    pub frozen_s: f64 = 0.0
+}
+
+/// True when the user has finished, or has said nothing.
+pub fn yada.contracts.EndRule.goes_quiet(r: yada.contracts.EndRule, c: Calm) -> bool {
+    // A noise before the first word ends nothing: only text arms the silence.
+    if !c.written { return r.wait_s > 0.0 && c.listening_s >= r.wait_s + (if c.speaks { VOICE_WITHOUT_WORD_S } else { 0.0 }) }
+    if r.silence_s <= 0.0 { return false }
+    // A soft voice falls below the threshold: as long as the preview advances, it is still speaking.
+    if c.silence_s >= r.silence_s && c.frozen_s >= r.silence_s * 0.5 { return true }
+    // Music or TV in the background: no silence, but no new words either.
+    c.up_to_date && c.frozen_s >= r.silence_s * 2.0
+}

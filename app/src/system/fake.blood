@@ -1,0 +1,36 @@
+/// Fake system: real menu and shortcut, but no permission requested, nothing pasted or copied.
+namespace yada.system
+
+pub layer Fake: yada.contracts.System needs { Native, yada.bridge.Panel, yada.bridge.Thread } {
+    fn event() -> Option<yada.contracts.SystemEvt> { next() }
+    fn mic() -> yada.contracts.Permission { .Granted }
+    fn request_mic() {}
+    fn accessibility() -> bool { true }
+    fn request_accessibility() {}
+    fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Factice" } }
+    fn copy(text: str) -> bool {
+        yada.bridge.log("fake: copy of \"$text\"")
+        true
+    }
+    fn paste(text: str, delay_ms: u32) { yada.bridge.log("fake: paste of \"$text\"") }
+    fn hold(d: yada.contracts.Dictation) {}
+    fn last(i: u64) -> Option<str> { .None }
+    fn menu(m: yada.contracts.MenuState) { Native.menu(compose_menu(m, [])) }
+    fn shortcut(combination: str) -> str { lay(combination) }
+}
+
+/// The fake system for headless trials: no menu icon, no text in the log.
+pub layer Headless: yada.contracts.System needs { Native, yada.bridge.Panel, yada.bridge.Thread } {
+    fn event() -> Option<yada.contracts.SystemEvt> { next() }
+    fn mic() -> yada.contracts.Permission { .Granted }
+    fn request_mic() {}
+    fn accessibility() -> bool { true }
+    fn request_accessibility() {}
+    fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Essai" } }
+    fn copy(text: str) -> bool { true }
+    fn paste(text: str, delay_ms: u32) {}
+    fn hold(d: yada.contracts.Dictation) {}
+    fn last(i: u64) -> Option<str> { .None }
+    fn menu(m: yada.contracts.MenuState) {}
+    fn shortcut(combination: str) -> str { lay(combination) }
+}

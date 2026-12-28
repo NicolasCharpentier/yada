@@ -1,0 +1,158 @@
+/// Test theme of the core. It shows how to read `State` and covers every state, and serves as a base for
+/// themes that are not written yet.
+namespace yada.themes.base
+
+const MARGIN_X: f32 = 22.0
+const MARGIN_Y: f32 = 14.0
+const ROW: f32 = 32.0
+
+pub fn layout() -> yada.contracts.Layout {
+    yada.contracts.Layout {
+        bold: yada.canvas.Typeface { size: 15.0, weight: 600.0 }
+        regular: yada.canvas.Typeface { size: 15.0, weight: 400.0 }
+        column: 300.0
+        line_spacing: 22.0
+    }
+}
+
+pub fn cadence() -> yada.contracts.Cadence { yada.contracts.Cadence {} }
+
+/// The body at the current instant: center, half sizes, opacity, action row.
+@derive(Copy)
+priv struct Shape { cx: f32, cy: f32, dl: f32, dh: f32, alpha: f32, open: f32, row: f32 }
+
+priv fn shape(e: yada.state.State) -> Shape {
+    let ne = yada.curves.spring((e.t - e.appeared_at).to_f32(), 0.42, 0.6)
+    let open = if e.opened_at.is_some() { yada.curves.spring(e.from(e.opened_at), 0.4, 0.85) } else { 0.0 }
+    let row = e.edit_spring(0.45, 0.85)
+    let m = layout()
+    let bottom = e.h - e.bottom_margin
+    let dl = yada.curves.lerp((24.0 + 6.0 * e.level) * ne, m.column * 0.5 + MARGIN_X, open)
+    let dh = yada.curves.lerp((24.0 + 3.0 * e.level) * ne, (e.lines.x * m.line_spacing + 2.0 * MARGIN_Y + ROW * row) * 0.5, open)
+    let f = Shape { cx: e.l * 0.5, cy: bottom - std.f32.max(dh, 0.0), dl: dl, dh: dh, alpha: yada.curves.gentle(0.0, 0.1, (e.t - e.appeared_at).to_f32()), open: open, row: row }
+    if e.phase is .Sending {
+        let c = cadence()
+        let k = yada.curves.gentle(0.12, c.impact, e.age())
+        if e.target is .Some(b) {
+            f.cx = yada.curves.lerp(f.cx, b.x, k)
+            f.cy = yada.curves.lerp(f.cy, b.y, k) - 60.0 * k * (1.0 - k)
+            let r = yada.curves.gentle(0.0, 0.3, e.age())
+            f.dl = yada.curves.lerp(yada.curves.lerp(f.dl, 14.0, r), 1.5, k)
+            f.dh = yada.curves.lerp(yada.curves.lerp(f.dh, 14.0, r), b.half_h, k)
+        }
+        f.alpha *= 1.0 - yada.curves.gentle(c.impact, c.sending, e.age())
+    }
+    if e.phase is .Copied {
+        f.dl = yada.curves.lerp(f.dl, 74.0, yada.curves.gentle(0.0, 0.25, e.age()))
+        f.dh = yada.curves.lerp(f.dh, 20.0, yada.curves.gentle(0.0, 0.25, e.age()))
+        f.cy = bottom - f.dh
+        f.alpha *= 1.0 - yada.curves.gentle(cadence().copied - 0.2, cadence().copied, e.age())
+    }
+    if e.phase is .Cancellation { f.alpha *= 1.0 - yada.curves.gentle(0.0, cadence().cancellation, e.age()) }
+    f
+}
+
+priv fn ink(e: yada.state.State, alpha: f32) -> yada.canvas.Ink {
+    let c = yada.canvas.hex(0x1C1F26, alpha).to(yada.canvas.hex(0xF2F4F8, alpha), e.dark)
+    yada.canvas.Ink.plain(c)
+}
+
+pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    let f = shape(e)
+    if f.alpha <= 0.0 { return }
+    let r = yada.canvas.Rect { x: f.cx - f.dl, y: f.cy - f.dh, l: 2.0 * f.dl, h: 2.0 * f.dh }
+    t.layer("base.body", r.margin(44.0), [f.cx, f.cy, f.dl, f.dh, 20.0, f.alpha])
+    let m = layout()
+    let x = f.cx - m.column * 0.5
+    let y = r.y + MARGIN_Y
+    if e.phase is .Copied {
+        let o = yada.curves.gentle(0.15, 0.3, e.age()) * f.alpha
+        yada.drawing.center("Texte copié", m.bold, mut t, f.cx, f.cy + 5.0, yada.canvas.Ink { opacity: o, ..ink(e, 1.0) })
+        return
+    }
+    let o = f.alpha * yada.curves.gentle(0.6, 1.0, f.open)
+    if e.phase is .Sending { o *= 1.0 - yada.curves.gentle(0.0, 0.12, e.age()) }
+    if o <= 0.0 { return }
+    let bold = yada.canvas.Ink { opacity: o, ..ink(e, 1.0) }
+    let regular = yada.canvas.Ink { opacity: o, ..ink(e, 0.55) }
+    for q in e.messages { let _ = yada.drawing.paragraph(q.text, if q.error { m.bold } else { m.regular }, m.line_spacing, m.column, mut t, x, y, yada.canvas.Ink { opacity: o * q.presence(e.t, 0.1, 0.3, 0.16), ..if q.error { bold } else { regular } }) }
+    let words = o * yada.curves.sat(1.0 - 2.5 * e.in_error(0.3))
+    let k = e.field()
+    if k < 1.0 && words > 0.0 { yada.drawing.dictation(e, m, mut t, x, y, yada.canvas.Ink { opacity: words * (1.0 - k), ..bold }, yada.canvas.Ink { opacity: words * (1.0 - k), ..regular }) }
+    if k > 0.0 { yada.drawing.field(e, m, mut t, x, y, yada.canvas.Ink { opacity: o * k, ..bold }, yada.canvas.hex(0x3B82F6, 0.35 * o * k), yada.canvas.hex(0x3B82F6, o * k)) }
+    if f.row > 0.01 {
+        let small = yada.canvas.Typeface { size: 12.5, weight: 600.0 }
+        let a = zones_in(r, f.row)
+        let k = o * yada.curves.sat(f.row)
+        t.text("Annuler  esc", a.cancel.x + 8.0, a.cancel.y + 17.0, small, yada.canvas.Ink { opacity: k * 0.6, ..ink(e, 1.0) })
+        t.flat_rect(a.validate, 8.0, yada.canvas.hex(0x3B82F6, k), yada.canvas.hex(0x2563EB, k))
+        let what = if e.target.is_some() { "Insérer  ↵" } else { "Copier  ↵" }
+        yada.drawing.center(what, small, mut t, a.validate.x + a.validate.l * 0.5, a.validate.y + 17.0, yada.canvas.Ink { opacity: k, ..yada.canvas.Ink.plain(yada.canvas.hex(0xFFFFFF)) })
+    }
+}
+
+priv fn zones_in(r: yada.canvas.Rect, row: f32) -> yada.contracts.Zones {
+    let y = r.y + r.h - ROW * row - 6.0
+    yada.contracts.Zones {
+        panel: r
+        text: yada.canvas.Rect { x: r.x + MARGIN_X, y: r.y + MARGIN_Y, l: r.l - 2.0 * MARGIN_X, h: r.h - 2.0 * MARGIN_Y - ROW * row }
+        cancel: yada.canvas.Rect { x: r.x + 14.0, y: y, l: 96.0, h: 26.0 }
+        validate: yada.canvas.Rect { x: r.x + r.l - 104.0, y: y, l: 90.0, h: 26.0 }
+    }
+}
+
+pub fn zones(e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Native } {
+    let f = shape(e)
+    zones_in(yada.canvas.Rect { x: f.cx - f.dl, y: f.cy - f.dh, l: 2.0 * f.dl, h: 2.0 * f.dh }, f.row)
+}
+
+// ---- Permissions ------------------------------------------------------------------------------
+
+const CARD_W: f32 = 440.0
+const CARD_H: f32 = 268.0
+
+pub fn permissions_zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } {
+    let c = yada.canvas.Rect { x: (e.l - CARD_W) * 0.5, y: (e.h - CARD_H) * 0.42, l: CARD_W, h: CARD_H }
+    yada.contracts.PermissionsZones {
+        card: c
+        mic: yada.canvas.Rect { x: c.x + 20.0, y: c.y + 64.0, l: c.l - 40.0, h: 62.0 }
+        accessibility: yada.canvas.Rect { x: c.x + 20.0, y: c.y + 134.0, l: c.l - 40.0, h: 62.0 }
+        close: yada.canvas.Rect { x: c.x + c.l - 128.0, y: c.y + c.h - 50.0, l: 108.0, h: 32.0 }
+    }
+}
+
+priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, r: yada.canvas.Rect, title: str, help: str, state: str, highlight: f32, alpha: f32) needs { yada.canvas.Native } {
+    let background = yada.canvas.hex(0x808898, 0.12 * alpha).to(yada.canvas.hex(0x3B82F6, 0.22 * alpha), highlight)
+    t.flat_rect(r, 12.0, background, background, 1.5, yada.canvas.hex(0x3B82F6, alpha * highlight))
+    t.text(title, r.x + 16.0, r.y + 26.0, yada.canvas.Typeface { size: 14.5, weight: 600.0 }, ink(e, alpha))
+    t.text(help, r.x + 16.0, r.y + 45.0, yada.canvas.Typeface { size: 12.0, weight: 400.0 }, ink(e, 0.6 * alpha))
+    let p = yada.canvas.Typeface { size: 12.5, weight: 600.0 }
+    t.text(state, r.x + r.l - 16.0 - yada.canvas.measure(state, p), r.y + 26.0, p, ink(e, alpha))
+}
+
+pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    let p = e.permissions
+    let z = permissions_zones(e)
+    let a = yada.curves.gentle(0.0, 0.2, (e.t - p.opened_at).to_f32())
+    if p.closed_at.is_some() { a *= 1.0 - yada.curves.gentle(0.0, 0.2, e.from(p.closed_at)) }
+    let k = 0.96 + 0.04 * a
+    t.transform(z.card.x + z.card.l * 0.5, z.card.y + z.card.h * 0.5, k)
+    t.cast_shadow(z.card, 22.0, 40.0, yada.canvas.hex(0x000000, 0.35 * a))
+    let background = yada.canvas.hex(0xF7F8FA, a).to(yada.canvas.hex(0x1B1D23, a), e.dark)
+    t.flat_rect(z.card, 22.0, background, background, 1.0, yada.canvas.hex(0x808898, 0.35 * a))
+    t.text(yada.drawing.PERM_TITLE, z.card.x + 24.0, z.card.y + 42.0, yada.canvas.Typeface { size: 20.0, weight: 700.0 }, ink(e, a))
+    let mic = match p.mic {
+        .Granted => "Autorisé ✓"
+        .Refused => "Refusé · Réglages"
+        .NotRequested => "Autoriser"
+    }
+    line(e, mut t, z.mic, yada.drawing.PERM_MIC, yada.drawing.PERM_MIC_HELP, mic, p.highlights.mic.x, a)
+    line(e, mut t, z.accessibility, yada.drawing.PERM_AX, yada.drawing.PERM_AX_HELP, if p.accessibility { "Autorisée ✓" } else { "Autoriser" }, p.highlights.accessibility.x, a)
+    let blue = yada.canvas.hex(0x808898, 0.35 * a).to(yada.canvas.hex(0x3B82F6, a), p.highlights.close.x)
+    t.flat_rect(z.close, 10.0, blue, blue)
+    let word = if p.all() { yada.drawing.PERM_DONE } else { yada.drawing.PERM_CLOSE }
+    yada.drawing.center(word, yada.canvas.Typeface { size: 13.5, weight: 600.0 }, mut t, z.close.x + z.close.l * 0.5, z.close.y + 21.0, ink(e, a))
+    t.without_transform()
+}
+
+pub fn interface(e: yada.state.State, mut v: ui.View<yada.Msg>) {}

@@ -1,0 +1,65 @@
+/// End word detection, removal, and dictations that end by themselves.
+namespace yada.engine.end_words
+
+test "end word: recognized with punctuation and case" {
+    for t in ["une phrase stop", "Une phrase. Stop.", "une phrase, STOP !", "fin stop…", "« stop »", "on y va stop?  "] { assert ends_with_word(t) == .Some(.Stop) }
+    for t in ["c'est réglé valide", "C'est réglé. Valide.", "voilà, VALIDE!", "été valide…"] { assert ends_with_word(t) == .Some(.Validated) }
+}
+
+test "end word: never part of a word" {
+    for t in ["autostop", "un auto-stop", "c'est invalide", "il faut valider", "validé", "stops", "", "   ", "..."] { assert ends_with_word(t) == .None }
+}
+
+test "end word: mid-sentence does not trigger" {
+    let d = Detector {}
+    assert d.check("il a grillé le stop", 0.2) == .None
+    assert d.check("il a grillé le stop à Lyon", 0.0) == .None
+    assert d.check("il a grillé le stop à Lyon", 1.0) == .None
+    assert d.check("un abonnement valide", 0.4) == .None
+    assert d.check("un abonnement valide donc je l'ai pris", 0.9) == .None
+    assert !d.triggers
+}
+
+test "end word: after 1.2 s, only once" {
+    let d = Detector {}
+    assert d.check("bonjour à tous stop", 0.6) == .None
+    assert d.check("bonjour à tous stop", 1.1) == .None
+    assert d.check("bonjour à tous stop", 1.2) == .Some(.Stop)
+    assert d.check("bonjour à tous stop", 1.5) == .None
+    let e = Detector {}
+    assert e.check("Envoie-le, valide.", 0.8) == .None
+    assert e.check("Envoie-le, valide.", 1.3) == .Some(.Validated)
+}
+
+test "end word: removal" {
+    assert withdraw("Bonjour à tous, stop.", .Stop) == "Bonjour à tous"
+    assert withdraw("Bonjour à tous. Stop.", .Stop) == "Bonjour à tous."
+    assert withdraw("C'est prêt ! Valide !", .Validated) == "C'est prêt !"
+    assert withdraw("on part demain valide", .Validated) == "on part demain"
+    assert withdraw("Été réussi… « valide »", .Validated) == "Été réussi…"
+    assert withdraw("Stop.", .Stop) == ""
+    // Another end word, or no end word: nothing is removed.
+    assert withdraw("un abonnement valide ", .Stop) == "un abonnement valide"
+    assert withdraw("c'est invalide.", .Validated) == "c'est invalide."
+}
+
+test "ending by itself: silence after words, never before" {
+    let r = yada.contracts.EndRule { words: false, silence_s: 1.2, wait_s: 8.0 }
+    assert !r.goes_quiet(Calm { speaks: true, silence_s: 3.0, listening_s: 4.0, frozen_s: 4.0 })
+    assert !r.goes_quiet(Calm { speaks: true, written: true, silence_s: 1.0, listening_s: 4.0, frozen_s: 1.0 })
+    assert r.goes_quiet(Calm { speaks: true, written: true, silence_s: 1.2, listening_s: 4.0, frozen_s: 0.9 })
+    // Voice below the threshold, preview still advancing.
+    assert !r.goes_quiet(Calm { written: true, silence_s: 4.0, listening_s: 4.0, frozen_s: 0.2 })
+    // Continuous background noise: frozen text is enough, provided the preview is not lagging.
+    assert r.goes_quiet(Calm { speaks: true, written: true, listening_s: 6.0, frozen_s: 2.4 })
+    assert !r.goes_quiet(Calm { speaks: true, written: true, up_to_date: false, listening_s: 6.0, frozen_s: 2.4 })
+}
+
+test "ending by itself: nothing said, and a shortcut dictation never ends this way" {
+    let r = yada.contracts.EndRule { words: false, silence_s: 1.2, wait_s: 8.0 }
+    assert !r.goes_quiet(Calm { listening_s: 7.9 })
+    assert r.goes_quiet(Calm { listening_s: 8.0 })
+    assert !r.goes_quiet(Calm { speaks: true, listening_s: 9.0 })
+    assert r.goes_quiet(Calm { speaks: true, listening_s: 10.0 })
+    assert !(yada.contracts.EndRule {}).goes_quiet(Calm { speaks: true, written: true, listening_s: 200.0, silence_s: 100.0, frozen_s: 100.0 })
+}

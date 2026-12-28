@@ -1,0 +1,93 @@
+/// `native/engine.c` (transcribe.cpp) and `native/mic.m` (CoreAudio) as seen from Blood.
+namespace yada.engine
+
+/// A model handle serves only one thread at a time. Everything else can be called from anywhere.
+pub shareable extern service Native {
+    fn load(file_path: [u8], cpu: u32, threads: i32, n_ctx: i32) -> u64 = "ym_load"
+    /// Opens the GPU and compiles ggml's shaders, without any model, once `interface_ready` has been
+    /// called. 0: no GPU.
+    fn prewarm() -> u32 = "ym_prewarm"
+    fn interface_ready() = "ym_interface_ready"
+    fn release(h: u64) = "ym_release"
+    fn hardware(h: u64, mut o: [u8]) -> u64 = "ym_hardware"
+    fn error(mut o: [u8]) -> u64 = "ym_error"
+    /// Bit 0: text style; bit 1: draft as a prefix.
+    fn owns(h: u64) -> u32 = "ym_owns"
+    /// Abandons all jobs up to and including this token, running or still to come.
+    fn cancel(token: u64) = "ym_cancel"
+    fn cancelled(token: u64) -> u32 = "ym_cancelled"
+    fn transcribe(h: u64, token: u64, pcm: [f32], lang: [u8], style: u32, draft: [u8], drafts: i32, mut o: [u8]) -> i64 = "ym_transcribe"
+    fn stream_open(h: u64, right_attention: i32) -> i64 = "ym_stream_open"
+    fn stream_feed(h: u64, pcm: [f32], mut o: [u8]) -> i64 = "ym_stream_feed"
+    fn stream_finish(h: u64, mut o: [u8]) -> i64 = "ym_stream_finish"
+    fn wav(file_path: [u8], mut o: [f32]) -> u64 = "ym_wav"
+    fn env(name: [u8], mut o: [u8]) -> u64 = "ym_env"
+    fn exists(file_path: [u8]) -> u32 = "ym_exists"
+    /// 0: started; -1: permission missing (nothing is requested); otherwise an OSStatus.
+    fn mic_start(dictation: u64) -> i32 = "ym_mic_start"
+    /// Number of the current capture.
+    fn mic_session() -> u64 = "ym_mic_session"
+    fn mic_stop() = "ym_mic_stop"
+    /// 16 kHz mono samples; waits at most `ms` to get as many as `o` holds. 0: nothing in time;
+    /// -1: this capture is over; -2: mic lost, the capture is trying to resume.
+    fn mic_read(session: u64, mut o: [f32], ms: u32) -> i64 = "ym_mic_read"
+    /// Trials: a WAV in place of the mic (empty: the real mic), the time it ends, a fake change
+    /// of mic.
+    fn mic_simulate(pcm: [f32]) = "ym_mic_simulate"
+    fn mic_end() -> f64 = "ym_mic_end"
+    fn mic_change() = "ym_mic_change"
+}
+
+/// Enough for two minutes of speech; a block lasts less than 30 s.
+const MAX_TEXT: u64 = 16384
+
+@derive(Copy, Eq, Show)
+pub struct Failure { pub code: i64 }
+
+priv fn as_text(o: Vec<u8>, n: i64) -> str fails { Failure } {
+    if n < 0 { fail Failure { code: n } }
+    std.text.from_utf8_slice(o.view_of()[0..n.to_u64()]) catch { Malformed { .. } => "" }
+}
+
+/// This thread's latest error.
+pub fn last_error() -> str needs { Native } {
+    let o: Vec<u8> = Vec.filled<u8>(512, 0)
+    let n = Native.error(mut o.items.slice_mut(0, 512))
+    as_text(o, n.to_i64()) catch { Failure { .. } => "" }
+}
+
+pub fn env(name: str) -> str needs { Native } {
+    let o: Vec<u8> = Vec.filled<u8>(1024, 0)
+    let n = Native.env(name, mut o.items.slice_mut(0, 1024))
+    (as_text(o, n.to_i64()) catch { Failure { .. } => "" }).trim()
+}
+
+/// Full text of the stream after this chunk of audio.
+pub fn feed(h: u64, pcm: [f32]) -> str needs { Native } fails { Failure } {
+    let o: Vec<u8> = Vec.filled<u8>(MAX_TEXT, 0)
+    let n = Native.stream_feed(h, pcm, mut o.items.slice_mut(0, MAX_TEXT))
+    as_text(o, n)?.trim()
+}
+
+pub fn finish_stream(h: u64) -> str needs { Native } fails { Failure } {
+    let o: Vec<u8> = Vec.filled<u8>(MAX_TEXT, 0)
+    let n = Native.stream_finish(h, mut o.items.slice_mut(0, MAX_TEXT))
+    as_text(o, n)?.trim()
+}
+
+/// Final text of a block, without context: the benchmark showed that context degrades the text.
+pub fn transcribe(h: u64, token: u64, pcm: [f32], p: yada.engine.settings.Options) -> str needs { Native } fails { Failure } {
+    let o: Vec<u8> = Vec.filled<u8>(MAX_TEXT, 0)
+    let n = Native.transcribe(h, token, pcm, p.lang, p.style, p.draft, p.drafts, mut o.items.slice_mut(0, MAX_TEXT))
+    as_text(o, n)?.trim()
+}
+
+/// Perceptual mic level `0..1` of a frame: −58 dBFS gives 0, −14 dBFS gives 1.
+pub fn level(pcm: [f32]) -> f32 {
+    if pcm.is_empty() { return 0.0 }
+    let e: f32 = 0.0
+    for x in pcm { e += x * x }
+    e /= pcm.len().to_f32()
+    if !std.f32.is_finite(e) || e <= 0.000000000001 { return 0.0 }
+    std.f32.min(std.f32.max((4.342945 * std.f32.ln(e) + 58.0) / 44.0, 0.0), 1.0)
+}

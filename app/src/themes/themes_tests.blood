@@ -1,0 +1,38 @@
+/// Holds each theme to its contract: every state gets drawn. Shader errors are counted by `--capture`
+/// (exit code 1).
+/// A theme added to the registry is tested automatically.
+namespace yada.themes
+
+test "every theme draws every scene" {
+    provide { yada.canvas.Native } {
+        for th in all() {
+            for name in yada.scenes.names() {
+                let sc = yada.scenes.scene(name)
+                assert sc.is_some()
+                if sc is .Some(x) {
+                    let e = yada.scenes.replay(x, th, 768.0, 432.0, false, x.a)
+                    let t = yada.canvas.Canvas.new(768.0, 432.0)
+                    th.paint(e.state, mut t)
+                    assert t.mass() > 0
+                }
+            }
+        }
+    }
+}
+
+test "identifiers are unique and resolvable" {
+    let seen: Vec<str> = []
+    for th in all() {
+        assert !seen.contains(th.id())
+        assert from_id(th.id()) == .Some(th)
+        seen.push(th.id())
+    }
+}
+
+test "cadences are consistent" {
+    for th in all() {
+        let c = th.cadence()
+        assert c.impact > 0.0 && c.impact <= c.sending
+        assert c.copied > 0.0 && c.cancellation > 0.0
+    }
+}

@@ -1,0 +1,32 @@
+# Manual test
+
+What only a human can prove: the microphone, Accessibility, a real key. Ten minutes, screen unlocked, in
+order. Two terminals in `app/`:
+
+```sh
+./run-app.sh                        # terminal 1
+tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written there
+```
+
+| | Do | You should see |
+|---|---|---|
+| 1 | Launch the app | The permissions screen; an icon in the menu bar |
+| 2 | Enter on "Microphone", accept | The line turns to "✓ Autorisé" |
+| 3 | Enter on "Accessibilité", enable Yada in Settings | "✓ Autorisée" within a second, without relaunching; the screen closes by itself a second later |
+| 4 | Copy an image. Cursor in an empty TextEdit document, Cmd+D, speak | The droplet appears at once. At most "Chargement…" for a second or two, then your words, including those said while loading |
+| 5 | Quit, relaunch and dictate within the second. During "Chargement…", Escape | The overlay closes, nothing is pasted, and Escape works again in the target app |
+| 6 | Cmd+D, type a word with **ê** (dead key ^ then e), then Enter | The text can be edited, then lands in TextEdit. Cmd+V then pastes **your image** |
+| 7 | Cmd+D, a sentence, "valide" | The text goes by itself, without the word "valide" |
+| 8 | Cmd+D, a sentence, "stop", Cmd+D, another sentence, "valide" | Both sentences land together in TextEdit |
+| 9 | Cmd+D, a sentence, "stop", Escape | Nothing is pasted |
+| 10 | Finder in front, Cmd+D, a sentence, "valide" | "Texte copié"; Cmd+V pastes the sentence |
+| 11 | Repeat 7 in your browser and in an Electron app | The text lands at the cursor |
+| 12 | Open the menu, click a recent dictation | It is copied |
+
+Cmd+V is sent with the physical V key: right on AZERTY and QWERTY, wrong on Dvorak and Bépo.
+
+If a step fails, `tail -60 ~/Library/Logs/yada.log` says why. A lost text can be found in the menu, under
+"Dernières dictées".
+
+The trials that need no permission are automatic: `blood test`, `scripts/bundle-trial.sh` (nothing shows),
+`src/system/trials/run.sh` and `./build/yada --checks`.

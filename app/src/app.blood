@@ -1,0 +1,385 @@
+/// The app loop: it ties together the system, the engine, the state machine, the theme and the window.
+/// A single transparent window, as large as the screen being dictated on.
+namespace yada
+
+/// Window messages.
+@derive(Eq, Show)
+pub enum Msg {
+    /// Someone wrote to the wakeup pipe, or a timer fired.
+    Wakeup
+    Keyboard
+    Key { k: ui.KeyIn, m: ui.Mods }
+    Text { s: str }
+    Composed { s: str }
+    Mouse { what: yada.session.Mouse, x: f32, y: f32, taps: u32, shift: bool }
+}
+
+@derive(Copy, Eq, Show)
+pub enum Exhibit { Overlay }
+
+pub struct Options {
+    pub theme: yada.themes.Theme
+    pub shortcut: str
+    /// Force the appearance; `.None` follows macOS.
+    pub dark: Option<bool>
+    /// Loop over the scenarios.
+    pub demo: bool
+    /// Measure smoothness for this many seconds, then quit; 0: off.
+    pub smoothness: f64
+    /// Measure it without opening a window.
+    pub offscreen: bool
+    /// Smoothness report at the end of each dictation.
+    pub tracked: bool
+    /// Show the permissions screen at startup if any is missing.
+    pub welcome: bool
+    /// Run the checks, then quit.
+    pub checks: bool
+    /// Gesture to try on a WAV before quitting (`yada.dictation_trial`); empty: none.
+    pub trial: str = ""
+    pub trial_s: f64 = 0.0
+    pub trial_after: f64 = 1.0
+    /// Recompile modified shaders.
+    pub reload: bool
+    /// Where to remember the chosen theme; empty: nowhere.
+    pub settings: str
+    /// Outlet port (`yada.outlet`), 0: closed; and where to store its address and token.
+    pub outlet: u32 = 0
+    pub outlet_file: str = ""
+}
+
+/// What the window sees.
+struct LiveOne {
+    session: yada.session.Session
+    theme: yada.themes.Theme
+    entries: Vec<Msg>
+    screen: yada.contracts.Screen
+    /// Give focus to the input node on the next turn.
+    focus: bool
+    /// Until this time has passed, ask for the keyboard again if it has not come.
+    keyboard_until: f64
+    animated: bool
+    button: bool
+    taps: u32
+    /// The window is created inside `Runner.next`: loop without sleeping until then.
+    birth: bool
+    /// Trial: never show the window.
+    headless: bool = false
+}
+
+const ROOT: str = "yada"
+
+priv fn windows(v: LiveOne, mut sh: ui.app.Shell<Exhibit, Msg>) {
+    let visible = !(v.session.state.view is .Nothing) && !v.headless
+    // A hidden window gets no frame pacing: a timer stands in for it.
+    if v.headless { sh.every("essai", std.time.millis(16), .Wakeup) }
+    sh.window_with(.Overlay, "Yada", ui.app.WindowSpec {
+        kind: .OverlayHud {
+            size: ui.app.Size { w: v.screen.l, h: v.screen.h }
+            origin: .Some(ui.app.Point { x: v.screen.x, y: v.screen.y_appkit })
+            ignores_mouse: false
+            visible: visible
+        }
+    })
+    if v.focus { sh.at("focus", 0, .Keyboard) }
+    // During an animation, `cadence_wait` sets the pace: `next` must not sleep.
+    if v.animated || v.birth { sh.frame() } else if visible { sh.every("tick", std.time.millis(250), .Wakeup) }
+}
+
+priv fn view(f: Exhibit, v: LiveOne, mut u: ui.View<Msg>) {
+    u.stack(ROOT, ui.Box { w: .Fill, h: .Fill }) { u => v.theme.interface(v.session.state, mut u) }
+    u.on_input { move ev => translate(ev) }
+}
+
+priv fn translate(ev: ui.InputEvent) -> ui.Reply<Msg> {
+    let x = ev.x
+    let y = ev.y
+    let shift = ev.mods.shift
+    match ev.kind {
+        .Key { key, .. } => .Send(.Key { k: key, m: ev.mods })
+        .Text { text } => .Send(.Text { s: text.clone() })
+        .Composing { text, .. } => .Send(.Composed { s: text.clone() })
+        .Down { clicks, .. } => .Send(.Mouse { what: .Pressed, x: x, y: y, taps: clicks, shift: shift })
+        .Move => .Send(.Mouse { what: .Moved, x: x, y: y, taps: 0, shift: shift })
+        .Up { .. } | .Cancel => .Send(.Mouse { what: .Release, x: x, y: y, taps: 0, shift: shift })
+        .Leave => .Send(.Mouse { what: .Leave, x: x, y: y, taps: 0, shift: shift })
+        _ => .Pass
+    }
+}
+
+priv fn receive(mut v: LiveOne, move m: Msg, mut c: ui.Cmds<Msg>) {
+    if m is .Keyboard {
+        c.focus(ui.key(ROOT))
+        v.focus = false
+    } else if m is .Wakeup {
+    } else {
+        v.entries.push(move m)
+    }
+}
+
+priv fn process(mut v: LiveOne, m: Msg, r: yada.session.Setting, t: f64) needs { yada.canvas.Native } {
+    match m {
+        .Key { k, m: mods } => v.session.key(k, mods, r, t)
+        .Text { s } => v.session.type_text(s, t)
+        .Composed { s } => v.session.compose(s, t)
+        .Mouse { what, x, y, taps, shift } => {
+            if what is .Pressed {
+                v.button = true
+                v.taps = taps
+            } else if !(what is .Moved) {
+                v.button = false
+            }
+            // Dragging extends the selection; hovering only hovers.
+            v.session.mouse(what, x, y, if what is .Moved { if v.button { 1 } else { 0 } } else { taps }, shift, r, t)
+        }
+        _ => {}
+    }
+}
+
+/// Carries out the state machine's orders.
+priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yada.contracts.EngineCmd>, t: f64) needs { yada.contracts.System, yada.bridge.Panel, yada.bridge.Thread, yada.system.Native } {
+    for o in v.session.take() {
+        match o {
+            // The demo does its own dictating: the fake engine would recite its text over the demo's.
+            .Engine { .. } if demo => {}
+            // Nor grab the Mac's Escape key for a played scene.
+            .Escape { .. } if demo => {}
+            .Engine { cmd } => { let _ = engine.try_send(cmd.clone()) }
+            .Locate => {
+                let spot = yada.contracts.System.locate()
+                v.screen = yada.bridge.screen(spot.x, spot.y)
+                let e = v.screen
+                v.session.locate(spot, e, 40.0)
+            }
+            // The demo never takes the keyboard: the user keeps typing elsewhere.
+            .Keyboard { .. } if demo => {}
+            .Keyboard { is_active } => {
+                // A window not yet on screen cannot take the keyboard: keep trying for half a second,
+                // no longer, so as not to take it back from someone clicking elsewhere.
+                let taken = yada.bridge.Panel.keyboard(host, if is_active { 1 } else { 0 }) != 0
+                v.keyboard_until = if is_active && !taken { t + 0.5 } else { 0.0 }
+                v.focus = is_active
+            }
+            .Copy { text } => if !yada.contracts.System.copy(text) { yada.bridge.log("copy failed") }
+            .PasteHere => {
+                let s = yada.bridge.clipboard()
+                v.session.type_text(s, t)
+            }
+            .Paste { text, delay_ms } => yada.contracts.System.paste(text, delay_ms)
+            .Hold { d } => yada.contracts.System.hold(d)
+            .Escape { is_active } => yada.system.Native.escape(if is_active { 1 } else { 0 })
+            .RequestMic => yada.contracts.System.request_mic()
+            .RequestAccessibility => yada.contracts.System.request_accessibility()
+        }
+    }
+}
+
+priv fn menu_state(v: LiveOne, shortcut: str) -> yada.contracts.MenuState {
+    let themes: Vec<(str, str)> = []
+    for th in yada.themes.selectable() { themes.push((th.id(), th.name())) }
+    yada.contracts.MenuState {
+        phase: v.session.state.phase
+        shortcut: shortcut.clone()
+        models: v.session.models
+        models_detail: v.session.models_detail.clone()
+        mic: v.session.mic
+        accessibility: v.session.accessibility
+        error: v.session.error.clone()
+        themes: move themes
+        theme: v.theme.id()
+    }
+}
+
+/// The theme's shaders, fonts and fixed texts, ready before the first dictation. The capture scenes
+/// go through the same paths as the app: a dry paint of them is enough.
+priv fn prepare(th: yada.themes.Theme, host: u64, e: yada.contracts.Screen, mut canvas: yada.canvas.Canvas) needs { yada.canvas.Native, yada.bridge.Thread } {
+    let start = yada.bridge.Thread.now()
+    yada.canvas.Native.prepare(th.id())
+    for name in ["loading", "dictation", "editing", "sending", "copied", "error", "permissions", "permissions-granted"] {
+        if yada.scenes.scene(name) is .Some(sc) {
+            let s = yada.scenes.replay(sc, th, e.l, e.h, false, sc.a)
+            th.paint(s.state, mut canvas)
+            canvas.prewarm(host)
+        }
+    }
+    yada.bridge.log("theme ${th.id()} prepared in ${((yada.bridge.Thread.now() - start) * 1000.0).to_u64()} ms")
+}
+
+/// Loops until "Quit". Main thread.
+pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Channel<yada.contracts.Reply>) -> u8 needs { ui.WindowHost, yada.canvas.Native, yada.bridge.Thread, yada.bridge.Panel, yada.contracts.System, yada.system.Native, yada.engine.Native, yada.outlet.Native, std.sys.Fs } {
+    let r = if o.offscreen { ui.app.Runner.open_headless<Exhibit, Msg>() } else { ui.app.Runner.open<Exhibit, Msg>() }
+    r.set_quit_policy(.Explicit)
+    let v = LiveOne {
+        session: yada.session.Session.new()
+        theme: o.theme
+        entries: []
+        screen: yada.bridge.screen(0.0, 0.0)
+        focus: false
+        keyboard_until: 0.0
+        animated: false
+        button: false
+        taps: 0
+        birth: true
+        headless: !o.trial.is_empty()
+    }
+    v.session.mic = yada.contracts.System.mic()
+    v.session.accessibility = yada.contracts.System.accessibility()
+    let canvas = yada.canvas.Canvas.new(v.screen.l, v.screen.h)
+    let demo = yada.demo.Demo.new(o.demo)
+    let checks = yada.checks.Checks.new(o.checks)
+    let measure = yada.smoothness.Smoothness.new(o.smoothness, o.tracked, o.offscreen)
+    let trial = yada.dictation_trial.Trial.new(o.trial, o.trial_s, o.trial_after)
+    let outlet = yada.outlet.Outlet.new()
+    let pose = false
+    let empty = false
+    let menu = yada.contracts.MenuState { shortcut: "?" }
+    let control: f64 = 0.0
+    let night_aim: f32 = -1.0
+    let t: f64 = 0.0
+    // Appearance: the animation waits for the screen to show its first frame, then keeps that delay
+    // until the overlay disappears.
+    let was_showing = false
+    let frozen: f64 = 0.0
+    let lateness: f64 = 0.0
+    let quit = false
+    while !quit {
+        let host = r.window_handle(.Overlay)
+        // One frame per refresh, timed for when it will be displayed. Time never goes backwards.
+        let before = t
+        let aim: f64 = 0.0
+        if v.animated { aim = yada.canvas.Native.cadence_wait(host) } else { yada.canvas.Native.cadence_stop() }
+        yada.canvas.Native.smoothness_stage(0)
+        let real = if aim > 0.0 { aim } else { yada.bridge.Thread.now() }
+        if !was_showing {
+            frozen = 0.0
+            lateness = 0.0
+        } else if frozen > 0.0 {
+            let surfaced = yada.canvas.Native.surfaced()
+            if surfaced > 0.0 || real - frozen > 0.25 {
+                lateness = (if surfaced > 0.0 { surfaced } else { real }) - before
+                frozen = 0.0
+            }
+        }
+        t = if frozen > 0.0 { before } else { std.f64.max(before, real - lateness) }
+        yada.bridge.Panel.wakeup_drain()
+        yada.canvas.Native.stay_awake(host)
+
+        // Once the window exists: no Dock icon or menu bar, then the shortcut and the welcome screen.
+        if !pose && host != 0 {
+            pose = true
+            if !o.offscreen { yada.bridge.Panel.accessory() }
+            let e = if o.demo { "" } else { yada.contracts.System.shortcut(o.shortcut) }
+            if !e.is_empty() {
+                yada.bridge.log(e)
+                v.session.error = move e
+            }
+            let e = v.screen
+            prepare(v.theme, host, e, mut canvas)
+            yada.engine.Native.interface_ready()
+            if o.outlet != 0 { yada.outlet.Native.open(o.outlet, o.outlet_file) }
+            yada.bridge.log("ready · theme ${v.theme.id()} · ${o.shortcut} · mic ${v.session.mic} · accessibility ${v.session.accessibility}")
+            if o.welcome && (!v.session.accessibility || !(v.session.mic is .Granted)) { v.session.show_permissions(t) }
+        }
+
+        // Appearance and permissions: read again twice a second.
+        if t - control > 0.5 {
+            control = t
+            let dark = o.dark ?? (yada.bridge.Panel.dark() != 0)
+            night_aim = if dark { 1.0 } else { 0.0 }
+            if !o.demo { v.session.permissions(yada.contracts.System.mic(), yada.contracts.System.accessibility(), t) }
+            if o.reload { let _ = yada.canvas.Native.reload() }
+        }
+        let gap = night_aim - v.session.state.dark
+        v.session.state.dark = if v.session.state.view is .Nothing || std.f32.abs(gap) < 0.02 { night_aim } else { v.session.state.dark + gap * (1.0 - std.f32.exp(-(t - before).to_f32() / 0.13)) }
+
+        let setting = v.theme.setting(v.session.state)
+        while yada.contracts.System.event() is .Some(e) {
+            match e {
+                // Another app is using the engine: say so rather than open a mute overlay.
+                .Toggle if outlet.active() => yada.outlet.Native.beep()
+                .Toggle => {
+                    v.session.mic = yada.contracts.System.mic()
+                    v.session.toggle(t)
+                }
+                .CancelDictation => v.session.cancel(t)
+                .MicResponds { p } => v.session.permissions(p, yada.contracts.System.accessibility(), t)
+                .Pasted { error } => if !error.is_empty() {
+                    yada.bridge.log("paste: $error")
+                    v.session.error = error.clone()
+                }
+                .ChooseTheme { id } => if yada.themes.from_id(id) is .Some(th) {
+                    v.theme = th
+                    let e = v.screen
+                    prepare(th, host, e, mut canvas)
+                    yada.bridge.log("theme: $id")
+                    if !o.settings.is_empty() {
+                        std.sys.write_text(o.settings, id) catch { std.sys.IoError { .. } => yada.bridge.log("settings: write failed") }
+                    }
+                }
+                .CopyRecent { i } => if yada.contracts.System.last(i) is .Some(s) { let _ = yada.contracts.System.copy(s) }
+                .ShowPermissions => v.session.show_permissions(t)
+                .RequestAccessibility => yada.contracts.System.request_accessibility()
+                .Quit => { quit = true }
+            }
+        }
+        while evts.try_recv() is .Ok(e) {
+            v.session.engine(e, t)
+            outlet.engine(e, v.session.preview_ready)
+        }
+        if host != 0 && measure.advance(host, v.theme.id(), mut demo, mut v.session, setting, t) { quit = true }
+        demo.advance(mut v.session, setting, t)
+        for m in std.mem.take(mut v.entries) { process(mut v, m, setting, t) }
+        if checks.advance(v.session, host, t) { quit = true }
+        if trial.advance(v.session, host, t) { quit = true }
+
+        v.session.advance(t, v.theme.setting(v.session.state))
+        obey(mut v, host, o.demo, engine, t)
+        // After the session's orders: a keyboard cancellation frees the engine first.
+        yada.outlet.serve(mut outlet, v.session.state.phase is .Listening | .Dictation | .Finalizing, engine, t)
+        if t < v.keyboard_until && yada.bridge.Panel.keyboard(host, 1) != 0 { v.keyboard_until = 0.0 }
+
+        let wanted = menu_state(v, o.shortcut)
+        if wanted != menu && !o.offscreen {
+            yada.contracts.System.menu(wanted)
+            menu = move wanted
+        }
+
+        yada.canvas.Native.smoothness_stage(1)
+        if host != 0 {
+            let shown = !(v.session.state.view is .Nothing)
+            if shown && !was_showing && !o.offscreen && !v.headless {
+                yada.canvas.Native.appear()
+                frozen = real
+            }
+            was_showing = shown
+            if shown || !empty {
+                v.theme.paint(v.session.state, mut canvas)
+                yada.canvas.Native.smoothness_stage(2)
+                if shown { canvas.submit(host) } else {
+                    yada.canvas.Native.submit(host, [], [])
+                    yada.bridge.Panel.zones(host, [])
+                }
+                yada.canvas.Native.smoothness_stage(3)
+                r.invalidate(.Overlay)
+            }
+            if shown && !o.offscreen { publish_zones(v, host) }
+            empty = !shown
+        }
+        v.animated = !v.headless && !(v.session.state.view is .Nothing) && (v.session.state.animated() || (v.session.state.view is .Permissions && v.theme.cadence().animated_permissions) || demo.is_active() || std.f32.abs(gap) >= 0.02)
+        demo.schedule()
+        yada.canvas.Native.smoothness_frame(t, v.session.state.phase.number().to_u32(), v.session.state.age(), if v.animated && !empty { 1 } else { 0 })
+        if checks.is_active() { yada.canvas.Native.wakeup_at(t + lateness + 0.05) }
+        // Window never shown: the screen sets no pace, a timer replaces it.
+        if trial.is_active() { yada.canvas.Native.wakeup_at(yada.bridge.Thread.now() + 0.016) }
+        v.birth = !pose
+        if !r.next(mut v, windows, view, receive) { break }
+    }
+    r.close()
+    if trial.is_active() { trial.code() } else { std.num.max(checks.code(), measure.code()) }
+}
+
+/// The mouse is only captured where the theme says so.
+priv fn publish_zones(v: LiveOne, host: u64) needs { yada.canvas.Native, yada.bridge.Panel } {
+    let r = v.theme.setting(v.session.state)
+    let z = if v.session.state.view is .Permissions { r.permissions_zones.card } else { r.zones.panel }
+    if z.l > 0.0 { yada.bridge.Panel.zones(host, [z.x, z.y, z.l, z.h]) } else { yada.bridge.Panel.zones(host, []) }
+}

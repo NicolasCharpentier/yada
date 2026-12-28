@@ -1,0 +1,211 @@
+/// History, last dictations and menu, without touching anything in the real data folder.
+namespace yada.system
+
+priv fn temp_folder() -> str needs { std.os.Libc, std.sys.Env } fails { std.os.Errno } {
+    std.os.temp_dir(std.sys.temp_dir(), "yada-systeme")?
+}
+
+priv fn dictation(end: yada.contracts.EndMode, raw: str, corrected: str) -> yada.contracts.Dictation {
+    yada.contracts.Dictation { duration_s: 3.5, app: "Notes", end: end, raw: raw.clone(), corrected: corrected.clone() }
+}
+
+const TS: u64 = 1797452142
+
+test "ISO-8601 timestamp, leap years included" {
+    assert timestamp_text(0) == "1970-01-01T00:00:00Z"
+    assert timestamp_text(1709251199) == "2024-02-29T23:59:59Z"
+    assert timestamp_text(1709251200) == "2024-03-01T00:00:00Z"
+    assert timestamp_text(951782400) == "2000-02-29T00:00:00Z"
+    assert timestamp_text(946684799) == "1999-12-31T23:59:59Z"
+    assert timestamp_text(TS) == "2026-12-16T20:15:42Z"
+}
+
+test "entry: duration rounded or zero, app missing" {
+    let d = dictation(.Validated, "a", "b")
+    d.duration_s = 2.34567
+    d.app = ""
+    let e = entry(d, TS)
+    assert e.duree_s == 2.35
+    assert e.app is .None
+    d.duration_s = 0.0 / 0.0
+    assert entry(d, TS).duree_s == 0.0
+    d.duration_s = -1.0
+    assert entry(d, TS).duree_s == 0.0
+}
+
+test "history: folders created, one JSON line per dictation, in the on-disk format" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
+        let base = temp_folder()?
+        let d = "$base/a/b"
+        add_history(d, entry(dictation(.Validated, "bonjour", "Bonjour."), TS))?
+        add_history(d, entry(dictation(.Enter, "deux\nlignes", "deux \"guillemets\" é 🎙️"), TS))?
+        let all = std.sys.Fs.read_text("$d/historique.jsonl")?
+        assert all.ends_with("\n")
+        let l = all.trim().split("\n")
+        assert l.len() == 2
+        assert l[0] == "{\"ts\":\"2026-12-16T20:15:42Z\",\"duree_s\":3.5,\"app\":\"Notes\",\"fin\":\"valide\",\"brut\":\"bonjour\",\"propre\":null,\"corrige\":\"Bonjour.\"}"
+        assert l[1].contains("\"fin\":\"entree\"")
+        assert l[1].contains("deux\\nlignes")
+        std.sys.Fs.remove_tree(base)?
+    }
+}
+
+test "history: reading back, unreadable lines skipped, cut line isolated" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
+        let d = temp_folder()?
+        assert read_history(d, 5)?.is_empty()
+        for i in 0..5 { add_history(d, entry(dictation(if i % 2 == 0 { .Validated } else { .Enter }, "b$i", "c$i"), TS))? }
+        // A crash cut the last line short.
+        let cut = "${std.sys.Fs.read_text("$d/historique.jsonl")?}{\"ts\":\"2026"
+        std.sys.Fs.write_atomic("$d/historique.jsonl", cut)?
+        add_history(d, entry(dictation(.Validated, "b5", "c5"), TS))?
+        let l = read_history(d, 3)?
+        assert l.len() == 3
+        assert l[0] == entry(dictation(.Enter, "b3", "c3"), TS)
+        assert l[1].brut == "b4"
+        assert l[2].brut == "b5"
+        assert read_history(d, 100)?.len() == 6
+        assert read_history(d, 0)?.is_empty()
+        std.sys.Fs.remove_tree(d)?
+    }
+}
+
+test "recents: five at most, most recent first, never an empty text" {
+    let d = Recents {}
+    for i in 0..7 { assert d.add("dictée $i", i) }
+    let o: Vec<str> = []
+    for x in d.dictees { o.push(x.texte.clone()) }
+    assert o == ["dictée 6", "dictée 5", "dictée 4", "dictée 3", "dictée 2"]
+    assert d.dictees[0].ts == 6
+    assert !d.add("", 8)
+    assert !d.add("  \n\t ", 9)
+    assert d.dictees[0].ts == 6
+}
+
+test "recents: round trip to disk with no temporary file left behind" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
+        let base = temp_folder()?
+        let folder = "$base/a"
+        assert load_recents(folder).dictees.is_empty()
+        let d = Recents {}
+        d.add("première ligne\nseconde « ligne » 🎙️", 10)
+        d.add("Bonjour.", 20)
+        store_recents(folder, d)?
+        assert std.sys.Fs.list(folder)?.len() == 1
+        assert load_recents(folder) == d
+        std.sys.Fs.remove_tree(base)?
+    }
+}
+
+test "recents: corrupt file ignored, overlong file trimmed" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
+        let folder = temp_folder()?
+        std.sys.Fs.write_atomic("$folder/dernieres-dictees.json", "{pas du json")?
+        assert load_recents(folder).dictees.is_empty()
+        let d = Recents {}
+        for i in 0..8 { d.dictees.push(Last { ts: i, texte: if i == 1 { " " } else { "t$i" } }) }
+        store_recents(folder, d)?
+        let read = load_recents(folder)
+        assert read.dictees.len() == CAPACITY
+        assert read.dictees[0].texte == "t0"
+        assert read.dictees[1].texte == "t2"
+        std.sys.Fs.remove_tree(folder)?
+    }
+}
+
+test "store: both files, and memory alone if the disk refuses" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc, yada.bridge.Thread } {
+        let base = temp_folder()?
+        let m = std.sync.Shared.new_mutex<Recents>(Recents {})
+        defer std.sync.Shared.release_mutex(move m)
+        store(m, "$base/d", dictation(.Enter, "un", "Un."), TS)
+        store(m, "$base/d", dictation(.Enter, "", "  "), TS)
+        assert load_recents("$base/d") == Recents { dictees: [Last { ts: TS, texte: "Un." }] }
+        assert read_history("$base/d", 9)?.len() == 1
+        // A file where the folder should be: nothing is written, the menu keeps the text.
+        std.sys.Fs.write_atomic("$base/fichier", "x")?
+        store(m, "$base/fichier", dictation(.Validated, "deux", "Deux."), TS)
+        assert read(m).dictees.len() == 2
+        assert read(m).dictees[0].texte == "Deux."
+        std.sys.Fs.remove_tree(base)?
+    }
+}
+
+test "excerpt: one line, cut between two characters" {
+    assert excerpt("Bonjour.", 40) == "Bonjour."
+    assert excerpt("  un\n\ndeux\ttrois  ", 40) == "un deux trois"
+    assert excerpt("", 40) == ""
+    assert excerpt("exactement", 10) == "exactement"
+    assert excerpt("abcdefghijk", 10) == "abcdefghij…"
+    assert excerpt("abcd efgh", 5) == "abcd…"
+    assert excerpt("éèàùç日本語のテキスト", 8) == "éèàùç日本語…"
+}
+
+test "caption: local time and start of the text" {
+    assert caption("Bonjour  à tous", 9 * 60 + 5) == "09:05 · Bonjour à tous"
+    assert caption("Bonjour", -1) == "Bonjour"
+    provide { Native } {
+        let m = Native.local_minutes(TS)
+        assert m >= 0 && m < 1440
+        // Time zones are multiples of 15 minutes.
+        assert m % 15 == 0
+    }
+}
+
+priv fn state(phase: yada.contracts.Phase) -> yada.contracts.MenuState {
+    yada.contracts.MenuState { phase: phase, shortcut: "cmd+shift+d", models: .Ready, mic: .Granted, accessibility: true, themes: [("cobalt", "Cobalt"), ("onyx", "Onyx")], theme: "onyx" }
+}
+
+test "menu: first line, cancelling and icon by phase" {
+    let idle = compose_menu(state(.Idle), [])
+    assert idle.contains("toggle\t\tDémarrer la dictée (Cmd+Shift+D)")
+    assert idle.contains("icon\t@\tidle")
+    assert !idle.contains("cancel")
+    let listening = compose_menu(state(.Dictation), [])
+    assert listening.contains("Arrêter et éditer (Cmd+Shift+D)")
+    assert listening.contains("icon\t@\tlistening")
+    assert listening.contains("cancel\t\tAnnuler la dictée")
+    let end = compose_menu(state(.Finalizing), [])
+    assert end.contains("toggle\tg\tFinalisation…")
+    assert end.contains("icon\t@\tprocessing")
+    assert !end.contains("cancel")
+    let editing = compose_menu(state(.Editing), [])
+    assert editing.contains("Reprendre la dictée (Cmd+Shift+D)")
+    assert editing.contains("cancel")
+}
+
+test "menu: last dictations, checked theme, permissions and error" {
+    let m = state(.Idle)
+    assert !compose_menu(m, []).contains("Dernières dictées")
+    let full = compose_menu(m, ["10:00 · un", "09:00 · deux"])
+    assert full.contains("info\tg\tDernières dictées\nrecent:0\t\t10:00 · un\nrecent:1\t\t09:00 · deux\n-")
+    assert full.contains("theme:cobalt\t\tCobalt\ntheme:onyx\tc\tOnyx")
+    assert full.contains("info\tg\tAccessibilité : autorisée")
+    // A single theme: nothing to choose, the section disappears.
+    m.themes = [("gallium", "Gallium")]
+    let only = compose_menu(m, [])
+    assert !only.contains("Thème") && !only.contains("theme:")
+    assert !only.contains("-\n-")
+    m.accessibility = false
+    m.mic = .Refused
+    m.models = .Error
+    m.error = "une\terreur\nsur deux lignes ${std.text.repeat("x", 80)}"
+    let s = compose_menu(m, [])
+    assert s.contains("accessibility\t\tAccessibilité : requise (cliquer pour autoriser)")
+    assert s.contains("Micro : refusé (Réglages Système)")
+    assert s.contains("Modèles : erreur\n")
+    // No tab or newline in a title: they would split menu lines.
+    assert s.contains("Dernière erreur : une erreur sur deux lignes xxx")
+    assert s.contains("x…\n-")
+}
+
+test "menu: every identifier leads to its command" {
+    assert from_menu("toggle") == .Some(.Toggle)
+    assert from_menu("cancel") == .Some(.CancelDictation)
+    assert from_menu("permissions") == .Some(.ShowPermissions)
+    assert from_menu("accessibility") == .Some(.RequestAccessibility)
+    assert from_menu("quit") == .Some(.Quit)
+    assert from_menu("theme:gallium") == .Some(.ChooseTheme { id: "gallium" })
+    assert from_menu("recent:3") == .Some(.CopyRecent { i: 3 })
+    assert from_menu("other") is .None
+}

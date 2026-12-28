@@ -1,0 +1,419 @@
+/// The app's state machine: it receives events (engine, system, keyboard, mouse), updates `State` and
+/// returns orders that `app.blood` carries out. No side effects here, so everything can be tested.
+namespace yada.session
+
+@derive(Eq, Show)
+pub enum Order {
+    Engine { cmd: yada.contracts.EngineCmd }
+    /// Find the caret and the screen, then call `Session.locate` back.
+    Locate
+    /// Give the keyboard to the panel, or take it back.
+    Keyboard { is_active: bool }
+    Copy { text: str }
+    /// Read the clipboard and insert it into the editor.
+    PasteHere
+    Paste { text: str, delay_ms: u32 }
+    Hold { d: yada.contracts.Dictation }
+    RequestMic
+    RequestAccessibility
+    /// Grab Escape for "cancel", or give it back to the target app.
+    Escape { is_active: bool }
+}
+
+/// What the active theme imposes on the state machine.
+@derive(Eq, Show)
+pub struct Setting {
+    pub layout: yada.contracts.Layout
+    pub cadence: yada.contracts.Cadence
+    pub zones: yada.contracts.Zones = yada.contracts.Zones {}
+    pub permissions_zones: yada.contracts.PermissionsZones = yada.contracts.PermissionsZones {}
+}
+
+/// Wait before Cmd+V: the clipboard settles, and the target app gets the keyboard back.
+const DELAY_WITHOUT_KEYBOARD: u32 = 15
+const DELAY_AFTER_KEYBOARD: u32 = 35
+
+/// Everything is granted: the permissions screen shows it for this long, then closes by itself.
+const ALL_GRANTED_S: f64 = 1.3
+
+/// The engine's `detail` in `.Loading`: the preview works, the final model is still loading.
+pub const PREVIEW_READY: str = "preview ready"
+
+/// A shorter loading is not announced: the message would flicker.
+const LOADING_VISIBLE_S: f64 = 0.25
+/// Model ready and still no word: the message goes away, it would suggest loading is still going on.
+const LOADING_LINGER_S: f64 = 1.2
+/// Beyond this, something is wrong and the screen says so. A cold start measures under 10 s.
+const LOADING_MAX_S: f64 = 15.0
+const MIC_MAX_S: f64 = 5.0
+const LONG_LOADING: str = "Chargement trop long · Échap pour annuler"
+const MIC_SILENT: str = "Le micro ne répond pas · Échap pour annuler"
+
+const MIC_REFUSED: str = "Micro refusé dans Réglages Système"
+
+@derive(Eq, Show)
+pub struct Session {
+    pub state: yada.state.State = yada.state.State {}
+    pub mic: yada.contracts.Permission = .NotRequested
+    pub accessibility: bool = false
+    pub models: yada.contracts.ModelsState = .Unloaded
+    pub models_detail: str = ""
+    /// Last error, for the menu.
+    pub error: str = ""
+    pub app: str = ""
+    pub orders: Vec<Order> = []
+    /// Number of the current dictation; replies for the others are ignored.
+    pub dictation: u64 = 0
+    pub duration_s: f64 = 0.0
+    pub raw: str = ""
+    pub to_paste: Option<str> = .None
+    pub end: yada.contracts.EndMode = .Enter
+    pub paste_fired: bool = false
+    /// The preview model is loaded: words can come in.
+    pub preview_ready: bool = false
+    pub preview_ready_at: f64 = 0.0
+    pub started_at: f64 = 0.0
+    /// The microphone has delivered sound during this dictation.
+    pub heard: bool = false
+    /// Time of the last frame.
+    frame_at: f64 = 0.0
+    /// Escape is ours.
+    pub escape: bool = false
+}
+
+pub fn Session.new() -> Session { Session {} }
+
+priv fn Session.sort_out(mut s: Session, move o: Order) { s.orders.push(move o) }
+
+/// Empties the list of orders.
+pub fn Session.take(mut s: Session) -> Vec<Order> { std.mem.take(mut s.orders) }
+
+// ---- Shortcut, menu ---------------------------------------------------------------------------
+
+pub fn Session.toggle(mut s: Session, t: f64) {
+    match s.state.phase {
+        .Idle => s.start("", t)
+        // Microphone refused: the engine received nothing and would not reply.
+        .Listening | .Dictation => if s.mic is .Refused { s.cancel(t) } else {
+            s.state.finalize(t)
+            s.sort_out(.Engine { cmd: .Stop })
+        }
+        .Editing => {
+            let prefix = s.state.editor.text.clone()
+            s.start(prefix, t)
+        }
+        .Finalizing | .Sending | .Copied | .Cancellation => {}
+    }
+}
+
+priv fn Session.start(mut s: Session, prefix: str, t: f64) {
+    let resume = s.state.phase is .Editing
+    if !resume {
+        s.duration_s = 0.0
+        s.raw = ""
+        s.error = ""
+    }
+    if s.mic is .NotRequested {
+        s.show_permissions(t)
+        return
+    }
+    let refused = s.mic is .Refused
+    if refused { s.error = MIC_REFUSED }
+    // The text being edited stays at hand.
+    if refused && resume { return }
+    s.dictation += 1
+    // Audio first: every millisecond here is a lost word.
+    if !refused { s.sort_out(.Engine { cmd: .Start { dictation: s.dictation, prefix: prefix.clone(), end: yada.contracts.EndRule {} } }) }
+    // The permissions screen, if open, gives the keyboard back before the caret is looked up.
+    if resume || s.state.view is .Permissions { s.sort_out(.Keyboard { is_active: false }) }
+    if !resume { s.sort_out(.Locate) }
+    s.started_at = t
+    s.heard = false
+    s.state.loading = false
+    s.state.start(prefix, t)
+    if refused { s.state.report_signal(MIC_REFUSED, t) }
+}
+
+/// Reply to `Order.Locate`.
+pub fn Session.locate(mut s: Session, r: yada.contracts.Locating, screen: yada.contracts.Screen, margin: f32) {
+    s.app = r.app.clone()
+    s.state.l = screen.l
+    s.state.h = screen.h
+    s.state.bottom_margin = screen.bottom + margin
+    s.state.target = if r.field { .Some(yada.contracts.Target { x: r.x - screen.x, y: r.y - screen.y + r.h * 0.5, half_h: std.f32.max(r.h * 0.5, 6.0) }) } else { .None }
+}
+
+pub fn Session.cancel(mut s: Session, t: f64) {
+    if !(s.state.phase is .Listening | .Dictation | .Finalizing | .Editing) { return }
+    s.sort_out(.Engine { cmd: .Cancel })
+    s.sort_out(.Keyboard { is_active: false })
+    s.state.cancel(t)
+}
+
+// ---- Engine -----------------------------------------------------------------------------------
+
+pub fn Session.engine(mut s: Session, r: yada.contracts.Reply, t: f64) {
+    let e = r.e
+    if r.dictation != s.dictation && !(e is .Models { .. }) { return }
+    let dictated = s.state.phase is .Listening | .Dictation
+    let awaits = dictated || s.state.phase is .Finalizing
+    match e {
+        .Models { state, detail } => {
+            s.models = state
+            s.models_detail = detail.clone()
+            let ready = match state {
+                .Ready => true
+                .Loading => detail == PREVIEW_READY
+                .Unloaded => false
+                // The final model may be missing without hindering the preview.
+                .Error => s.preview_ready
+            }
+            if ready && !s.preview_ready { s.preview_ready_at = t }
+            s.preview_ready = ready
+        }
+        .Transcription { stable, tentative } => if awaits { s.state.say(stable, tentative, t) }
+        .Level { v } => if dictated {
+            s.heard = true
+            s.state.hear(v, t)
+        }
+        .Speech => if dictated { s.state.speak(t) }
+        .Finalizing { .. } => if dictated { s.state.finalize(t) }
+        .Stopped { text, duration_s } => {
+            if !awaits { return }
+            s.duration_s += duration_s
+            s.raw = text.clone()
+            if text.trim().is_empty() {
+                s.state.cancel(t)
+                return
+            }
+            s.state.edit(text, t)
+            s.sort_out(.Keyboard { is_active: true })
+        }
+        .Validated { text, duration_s } => {
+            if !awaits { return }
+            s.duration_s += duration_s
+            s.raw = text.clone()
+            s.finish(text, .Validated, t)
+        }
+        .Error { message } | .Failure { message } => {
+            s.error = message.clone()
+            if awaits { s.state.report_signal(message, t) }
+        }
+    }
+}
+
+priv fn Session.finish(mut s: Session, text: str, end: yada.contracts.EndMode, t: f64) {
+    if text.trim().is_empty() {
+        s.sort_out(.Keyboard { is_active: false })
+        s.state.cancel(t)
+        return
+    }
+    s.sort_out(.Hold { d: yada.contracts.Dictation { duration_s: s.duration_s, app: s.app.clone(), end: end, raw: s.raw.clone(), corrected: text.clone() } })
+    s.end = end
+    s.paste_fired = false
+    if s.state.target.is_none() { s.sort_out(.Copy { text: text.clone() }) } else { s.to_paste = .Some(text.clone()) }
+    s.state.send(text, t)
+}
+
+/// What the screen says about a loading, and Escape to get out of it. Nothing here waits forever.
+priv fn Session.monitor(mut s: Session, t: f64) {
+    let listening = s.state.phase is .Listening | .Dictation
+    let age = t - s.started_at
+    let ready = s.preview_ready || s.models is .Ready
+    let long = age >= LOADING_VISIBLE_S
+    s.state.loading = listening && !ready && long
+    if ready && s.state.loading_seen && t - s.preview_ready_at >= LOADING_LINGER_S { s.state.loading_seen = false }
+    if ready && s.state.error == LONG_LOADING || s.heard && s.state.error == MIC_SILENT {
+        s.state.error = ""
+        s.state.error_at = .None
+        s.error = ""
+    }
+    let ends = s.state.phase is .Finalizing
+    if (listening || ends) && s.state.error.is_empty() {
+        let alert = if listening && !s.heard && age >= MIC_MAX_S { MIC_SILENT } else if !ready && age >= LOADING_MAX_S { LONG_LOADING } else { "" }
+        if !alert.is_empty() {
+            s.error = alert.clone()
+            s.state.report_signal(alert, t)
+        }
+    }
+    let wanted = long && (listening && !ready || ends && !(s.models is .Ready) || (listening || ends) && !s.state.error.is_empty())
+    if wanted != s.escape {
+        s.escape = wanted
+        s.sort_out(.Escape { is_active: wanted })
+    }
+}
+
+/// Deadlines of the gestures; to be called on every frame.
+pub fn Session.advance(mut s: Session, t: f64, r: Setting) needs { yada.canvas.Native } {
+    // A deadline that falls between two frames is dated at its own time, not at the frame that finds it:
+    // otherwise the animation it starts would depend on the frame rate.
+    if s.state.phase is .Listening | .Dictation | .Finalizing {
+        for a in [s.started_at + LOADING_VISIBLE_S, s.preview_ready_at + LOADING_LINGER_S, s.started_at + MIC_MAX_S, s.started_at + LOADING_MAX_S] {
+            // One extra microsecond: the subtraction in `monitor` must not land just below.
+            let here = a + 0.000001
+            if here > s.frame_at && here < t {
+                s.monitor(here)
+                s.state.advance(here, r.layout)
+                s.frame_at = here
+            }
+        }
+    }
+    s.frame_at = t
+    s.monitor(t)
+    s.state.advance(t, r.layout)
+    let age = s.state.age()
+    match s.state.phase {
+        .Sending => {
+            // "valide": the panel never had the keyboard, so paste on impact.
+            if s.end is .Validated && age >= r.cadence.impact { s.fire_paste(DELAY_WITHOUT_KEYBOARD) }
+            if age >= r.cadence.sending {
+                s.sort_out(.Keyboard { is_active: false })
+                s.state.withdraw(t)
+                // Enter: the panel keeps the keyboard for as long as it is there, so paste afterwards.
+                s.fire_paste(DELAY_AFTER_KEYBOARD)
+            }
+        }
+        .Copied => if age >= r.cadence.copied { s.close(t) }
+        .Cancellation => if age >= r.cadence.cancellation { s.close(t) }
+        _ => {}
+    }
+    if s.state.view is .Permissions {
+        let p = s.state.permissions
+        if p.closed_at.is_some() {
+            if s.state.from(p.closed_at) > 0.25 { s.close(t) }
+        } else if p.all() && t - std.f64.max(p.opened_at, std.f64.max(p.mic_at ?? 0.0, p.accessibility_at ?? 0.0)) >= ALL_GRANTED_S {
+            s.act(.Close, t)
+        }
+    }
+}
+
+priv fn Session.close(mut s: Session, t: f64) {
+    s.sort_out(.Keyboard { is_active: false })
+    s.state.withdraw(t)
+}
+
+priv fn Session.fire_paste(mut s: Session, delay: u32) {
+    if s.paste_fired { return }
+    s.paste_fired = true
+    let what = std.mem.take(mut s.to_paste)
+    if what is .Some(text) { s.sort_out(.Paste { text: text.clone(), delay_ms: delay }) }
+}
+
+// ---- Keyboard and mouse -----------------------------------------------------------------------
+
+pub fn Session.key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, r: Setting, t: f64) needs { yada.canvas.Native } {
+    if s.state.view is .Permissions {
+        s.permissions_key(key, mods, t)
+        return
+    }
+    if !(s.state.phase is .Editing) { return }
+    if key is .Escape {
+        s.cancel(t)
+    } else if key is .Enter {
+        if mods.shift || mods.opt { s.state.editor.insert("\n", t) } else { s.validate(t) }
+    } else {
+        match s.state.editor.key(key, mods, r.layout, t) {
+            .Copy => s.copy_selection()
+            .CutText => {
+                s.copy_selection()
+                s.state.editor.insert("", t)
+            }
+            .Paste => s.sort_out(.PasteHere)
+            _ => {}
+        }
+    }
+}
+
+priv fn Session.copy_selection(mut s: Session) {
+    let c = s.state.editor.chosen_text()
+    if !c.is_empty() { s.sort_out(.Copy { text: move c }) }
+}
+
+pub fn Session.validate(mut s: Session, t: f64) {
+    let text = s.state.editor.text.clone()
+    s.finish(text, .Enter, t)
+}
+
+/// Text typed, entered through the IME or pasted.
+pub fn Session.type_text(mut s: Session, text: str, t: f64) {
+    if s.state.phase is .Editing { s.state.editor.insert(text, t) }
+}
+
+pub fn Session.compose(mut s: Session, text: str, t: f64) {
+    s.state.editor.composed = text.clone()
+    s.state.editor.key_at = t
+}
+
+@derive(Copy, Eq, Show)
+pub enum Mouse { Moved, Pressed, Release, Leave }
+
+pub fn Session.mouse(mut s: Session, what: Mouse, x: f32, y: f32, taps: u32, shift: bool, r: Setting, t: f64) needs { yada.canvas.Native } {
+    s.state.mouse_x = if what is .Leave { -1.0 } else { x }
+    s.state.mouse_y = if what is .Leave { -1.0 } else { y }
+    if s.state.view is .Permissions {
+        let z = r.permissions_zones
+        let sub: Option<yada.contracts.PermissionAction> = if z.mic.holds(x, y) { .Some(.Mic) } else if z.accessibility.holds(x, y) { .Some(.Accessibility) } else if z.close.holds(x, y) { .Some(.Close) } else { .None }
+        s.state.permissions.hover = sub
+        if sub is .Some(a) { if what is .Pressed { s.act(a, t) } }
+        return
+    }
+    if !(s.state.phase is .Editing) || !(what is .Pressed | .Moved) { return }
+    let dragging = what is .Moved
+    // `taps` = 0: plain hover, no button.
+    if dragging && taps == 0 { return }
+    if !dragging && r.zones.cancel.holds(x, y) { s.cancel(t) } else if !dragging && r.zones.validate.holds(x, y) { s.validate(t) } else if dragging || r.zones.text.holds(x, y) {
+        let line = std.f32.floor((y - r.zones.text.y) / r.layout.line_spacing + s.state.scrolled.x)
+        let o = s.state.editor.byte_at(std.f32.max(line, 0.0).to_u64(), x - r.zones.text.x, r.layout)
+        if taps == 2 && !dragging { s.state.editor.choose_word(o, t) } else if taps > 2 && !dragging { s.state.editor.choose_all(t) } else { s.state.editor.arrange(o, dragging || shift, t) }
+    }
+}
+
+// ---- Permissions ------------------------------------------------------------------------------
+
+pub fn Session.show_permissions(mut s: Session, t: f64) {
+    if !(s.state.phase is .Idle) || s.state.view is .Permissions { return }
+    let p = yada.state.Permissions { mic: s.mic, accessibility: s.accessibility, opened_at: t }
+    p.choice = p.actions()[0]
+    s.state.permissions = p
+    s.state.view = .Permissions
+    s.state.appeared_at = t
+    s.state.t = t
+    s.sort_out(.Keyboard { is_active: true })
+}
+
+/// New state of the permissions (read again regularly while the screen is open).
+pub fn Session.permissions(mut s: Session, mic: yada.contracts.Permission, accessibility: bool, t: f64) {
+    let change = s.mic != mic || s.accessibility != accessibility
+    s.mic = mic
+    s.accessibility = accessibility
+    if !change || !(s.state.view is .Permissions) { return }
+    let p = s.state.permissions
+    if mic == yada.contracts.Permission.Granted && p.mic != mic { p.mic_at = .Some(t) }
+    if accessibility && !p.accessibility { p.accessibility_at = .Some(t) }
+    p.mic = mic
+    p.accessibility = accessibility
+    if !p.actions().contains(p.choice) { p.choice = p.actions()[0] }
+    s.state.permissions = p
+}
+
+priv fn Session.permissions_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f64) {
+    let a = s.state.permissions.actions()
+    let n = a.len()
+    let i: u64 = 0
+    for k in 0..n { if a[k] == s.state.permissions.choice { i = k } }
+    let before = key is .Up | .Left || (key is .Tab && mods.shift)
+    match key {
+        .Escape => s.act(.Close, t)
+        .Enter | .Space => s.act(a[i], t)
+        .Tab | .Up | .Down | .Left | .Right => { s.state.permissions.choice = a[if before { (i + n - 1) % n } else { (i + 1) % n }] }
+        _ => {}
+    }
+}
+
+priv fn Session.act(mut s: Session, a: yada.contracts.PermissionAction, t: f64) {
+    match a {
+        .Mic => s.sort_out(.RequestMic)
+        .Accessibility => s.sort_out(.RequestAccessibility)
+        .Close => if s.state.permissions.closed_at.is_none() { s.state.permissions.closed_at = .Some(t) }
+    }
+}

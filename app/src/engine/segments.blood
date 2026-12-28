@@ -1,0 +1,151 @@
+/// Splits the audio into blocks at the pauses, as it comes in.
+///
+/// 20 ms frames; voice threshold = 10th percentile of the RMS values received × 4, clamped to 0.01–0.02.
+/// A pause of at least `pause` after at least `min` closes the block in the middle of the pause; at `max`,
+/// a forced cut in the middle of the longest pause of the second half, else on the quietest frame.
+namespace yada.engine.segments
+
+pub const RATE: u64 = 16000
+pub const AUDIO_FRAME: u64 = 320
+const AUDIO_FRAME_S: f64 = 0.02
+
+/// Settings, in seconds. Cohere Transcribe 2.0 reads 30 s at once: a block closes between 22 and 29.5 s,
+/// so never within an ordinary dictation.
+@derive(Copy, Eq, Show)
+pub struct Segmentation { pub pause: f64 = 0.6, pub min: f64 = 22.0, pub max: f64 = 29.5 }
+
+/// Reads `pause,min,max`, for example `0.5,8,25`.
+pub fn Segmentation.read(s: str) -> Option<Segmentation> {
+    let v: Vec<f64> = []
+    for x in s.split(",") { v.push(std.num.parse_f64(x.trim()) catch { Malformed { .. } => return .None }) }
+    if v.len() != 3 { return .None }
+    for x in v { if !std.f64.is_finite(x) { return .None } }
+    if v[0] > 0.0 && v[1] >= 0.0 && v[2] > v[0] && v[2] >= v[1] { .Some(Segmentation { pause: v[0], min: v[1], max: v[2] }) } else { .None }
+}
+
+/// A closed block. Without speech, it is not transcribed.
+@derive(Eq, Show)
+pub struct Block { pub pcm: Vec<f32>, pub speech: bool }
+
+@derive(Eq, Show)
+pub struct Segmenter {
+    pause: u64
+    min: u64
+    max: u64
+    /// All the RMS values of the dictation, sorted: the background noise.
+    sorted_list: Vec<f32> = []
+    /// Complete frames of the current block.
+    pcm: Vec<f32> = []
+    rms: Vec<f32> = []
+    voice: Vec<bool> = []
+    /// Voice frames of the current block.
+    spoken: u64 = 0
+    /// Beginning of an incomplete frame.
+    remaining: Vec<f32> = []
+    /// Consecutive silent frames.
+    silence: u64 = 0
+    /// Voice frames since the start of the dictation: if this number changes, someone has spoken.
+    pub voice_frames: u64 = 0
+}
+
+priv fn rms(t: [f32]) -> f32 {
+    if t.is_empty() { return 0.0 }
+    let e: f32 = 0.0
+    for x in t { e += x * x }
+    std.f32.sqrt(e / t.len().to_f32())
+}
+
+pub fn Segmenter.new(d: Segmentation) -> Segmenter {
+    Segmenter { pause: std.f64.ceil(d.pause / AUDIO_FRAME_S).to_u64(), min: (d.min / AUDIO_FRAME_S).to_u64(), max: (d.max / AUDIO_FRAME_S).to_u64() }
+}
+
+priv fn Segmenter.threshold(s: Segmenter) -> f32 {
+    if s.sorted_list.is_empty() { return 0.01 }
+    std.f32.min(std.f32.max(s.sorted_list[s.sorted_list.len() / 10] * 4.0, 0.01), 0.02)
+}
+
+/// The block is long enough: the current pause will close it once it has lasted `pause`.
+pub fn Segmenter.pause_closes(s: Segmenter) -> bool { s.voice.len() >= s.silence + s.min }
+pub fn Segmenter.silence_s(s: Segmenter) -> f64 { s.silence.to_f64() * AUDIO_FRAME_S }
+pub fn Segmenter.speech(s: Segmenter) -> bool { s.spoken > 0 }
+/// Duration of the current block, incomplete frame included.
+pub fn Segmenter.duration_s(s: Segmenter) -> f64 { (s.pcm.len() + s.remaining.len()).to_f64() / RATE.to_f64() }
+
+/// The audio of the current block, incomplete frame included.
+pub fn Segmenter.buffer(s: Segmenter) -> Vec<f32> {
+    let v = s.pcm.clone()
+    v.append_copy(s.remaining)
+    v
+}
+
+/// Adds audio; returns the blocks this closes.
+pub fn Segmenter.push_by(mut s: Segmenter, pcm: [f32]) -> Vec<Block> {
+    let closed_ones: Vec<Block> = []
+    for x in pcm {
+        s.remaining.push(x)
+        if s.remaining.len() == AUDIO_FRAME {
+            let audio_frame = std.mem.take(mut s.remaining)
+            if s.audio_frame(audio_frame) is .Some(b) { closed_ones.push(b.clone()) }
+        }
+    }
+    closed_ones
+}
+
+priv fn Segmenter.audio_frame(mut s: Segmenter, t: Vec<f32>) -> Option<Block> {
+    let r = rms(t.view_of())
+    let place = std.slice.partition_point(s.sorted_list.view_of()) { x => x < r }
+    s.sorted_list.insert(place, r) catch { NotFound { .. } => {} }
+    let v = r > s.threshold()
+    s.pcm.append_copy(t)
+    s.rms.push(r)
+    s.voice.push(v)
+    if v {
+        s.silence = 0
+        s.voice_frames += 1
+        s.spoken += 1
+    } else { s.silence += 1 }
+    let n = s.voice.len()
+    if s.speech() && s.silence >= s.pause && s.pause_closes() { return .Some(s.cut_text(n - s.silence + s.pause / 2)) }
+    if n < s.max { return .None }
+    // Forced cut.
+    let from = n / 2
+    let long: u64 = 0
+    let run: u64 = 0
+    let cut: u64 = n
+    let calm = std.f32.INFINITY
+    for j in from..n {
+        run = if s.voice[j] { 0 } else { run + 1 }
+        if run > long {
+            long = run
+            cut = (2 * j + 2 - run) / 2
+        } else if long == 0 && s.rms[j] < calm {
+            calm = s.rms[j]
+            cut = j + 1
+        }
+    }
+    .Some(s.cut_text(cut))
+}
+
+/// Closes the block at frame `cut`; the rest goes to the next block.
+priv fn Segmenter.cut_text(mut s: Segmenter, cut: u64) -> Block {
+    let spoken: u64 = 0
+    for i in 0..cut { if s.voice[i] { spoken += 1 } }
+    let pcm = std.slice.to_vec(s.pcm.view_of()[0..cut * AUDIO_FRAME])
+    s.pcm.drop_front(cut * AUDIO_FRAME)
+    s.rms.drop_front(cut)
+    s.voice.drop_front(cut)
+    s.spoken -= spoken
+    Block { pcm: move pcm, speech: spoken > 0 }
+}
+
+/// Closes the current block, at the end of the dictation.
+pub fn Segmenter.finish(mut s: Segmenter) -> Option<Block> {
+    let speech = s.speech() || (!s.remaining.is_empty() && rms(s.remaining.view_of()) > s.threshold())
+    let pcm = std.mem.take(mut s.pcm)
+    pcm.append_copy(s.remaining)
+    s.remaining.clear()
+    s.rms.clear()
+    s.voice.clear()
+    s.spoken = 0
+    if pcm.is_empty() { .None } else { .Some(Block { pcm: move pcm, speech: speech }) }
+}

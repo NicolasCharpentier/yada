@@ -1,0 +1,489 @@
+/// Dictated numbers written as digits: "vingt-cinq" → "25", "trois virgule cinq" → "3,5",
+/// "dix heures trente" → "10h30", "quinze euros" → "15 €". French first, English for the passages in
+/// English.
+///
+/// Cautious: whatever is not a number stays byte for byte; "un", "une" and "one" alone change only before
+/// a decimal separator, a unit, "euro", "pour cent" or a time; an ambiguous sequence ("deux trois idées")
+/// stays in words. Running it again on its output changes nothing.
+namespace yada.engine.numbers
+
+// A number that has been read is returned as a pair: its value, and the token that follows it.
+
+priv fn among(w: str, listing: [str]) -> bool { std.slice.any(listing) { x => x == w } }
+
+/// Units of measure before which "un" and "une" are written as a digit.
+priv fn measure(w: str) -> bool {
+    among(w, ["kilo", "kilos", "kilogramme", "kilogrammes", "gramme", "grammes", "mètre", "mètres", "kilomètre", "kilomètres", "centimètre", "centimètres", "millimètre", "millimètres", "litre", "litres", "dollar", "dollars"])
+}
+
+priv fn units_fr(w: str) -> Option<u64> {
+    .Some(match w {
+        "zéro" | "zero" => 0
+        "un" | "une" => 1
+        "deux" => 2
+        "trois" => 3
+        "quatre" => 4
+        "cinq" => 5
+        "six" => 6
+        "sept" => 7
+        "huit" => 8
+        "neuf" => 9
+        _ => return .None
+    })
+}
+
+priv fn ado_fr(w: str) -> Option<u64> {
+    .Some(match w {
+        "dix" => 10
+        "onze" => 11
+        "douze" => 12
+        "treize" => 13
+        "quatorze" => 14
+        "quinze" => 15
+        "seize" => 16
+        _ => return .None
+    })
+}
+
+priv fn tens_fr(w: str) -> Option<u64> {
+    .Some(match w {
+        "vingt" => 20
+        "trente" => 30
+        "quarante" => 40
+        "cinquante" => 50
+        "soixante" => 60
+        "septante" => 70
+        "huitante" | "octante" => 80
+        "nonante" => 90
+        _ => return .None
+    })
+}
+
+priv fn units_en(w: str) -> Option<u64> {
+    .Some(match w {
+        "zero" => 0
+        "one" => 1
+        "two" => 2
+        "three" => 3
+        "four" => 4
+        "five" => 5
+        "six" => 6
+        "seven" => 7
+        "eight" => 8
+        "nine" => 9
+        _ => return .None
+    })
+}
+
+priv fn ado_en(w: str) -> Option<u64> {
+    .Some(match w {
+        "ten" => 10
+        "eleven" => 11
+        "twelve" => 12
+        "thirteen" => 13
+        "fourteen" => 14
+        "fifteen" => 15
+        "sixteen" => 16
+        "seventeen" => 17
+        "eighteen" => 18
+        "nineteen" => 19
+        _ => return .None
+    })
+}
+
+priv fn tens_en(w: str) -> Option<u64> {
+    .Some(match w {
+        "twenty" => 20
+        "thirty" => 30
+        "forty" => 40
+        "fifty" => 50
+        "sixty" => 60
+        "seventy" => 70
+        "eighty" => 80
+        "ninety" => 90
+        _ => return .None
+    })
+}
+
+/// Thousand, million, billion, in each language.
+priv fn scale(w: str, fr: bool) -> Option<u64> {
+    if w == "million" || w == "millions" { return .Some(1000000) }
+    if fr {
+        if w == "mille" { return .Some(1000) }
+        if w == "milliard" || w == "milliards" { return .Some(1000000000) }
+    } else {
+        if w == "thousand" { return .Some(1000) }
+        if w == "billion" || w == "billions" { return .Some(1000000000) }
+    }
+    .None
+}
+
+priv fn is_one(w: str) -> bool { w == "un" || w == "une" || w == "one" }
+
+/// A word that is part of a number (except "un", "une", "one" and linking words).
+priv fn number_word(w: str) -> bool {
+    !is_one(w) && (units_fr(w).is_some() || ado_fr(w).is_some() || tens_fr(w).is_some() || units_en(w).is_some() || ado_en(w).is_some() || tens_en(w).is_some()
+        || among(w, ["cent", "cents", "vingts", "hundred"]) || scale(w, true).is_some() || scale(w, false).is_some())
+}
+
+/// The words of one number are separated by spaces (non-breaking or not) or by a single
+/// hyphen.
+priv fn binder(sep: str) -> bool {
+    if sep == "-" { return true }
+    if sep.is_empty() { return false }
+    for c in sep.chars() { if c != 0x20 && c != 0xA0 && c != 0x202F { return false } }
+    true
+}
+
+/// A word (sequence of letters) or digits (`15`, `3,5`); everything else separates.
+struct Token { start: u64, end: u64, digits: bool, lower: str }
+
+priv fn digit_en(t: str, i: u64) -> bool { i < t.len() && std.text.is_ascii_digit(t.byte(i)) }
+
+priv fn split(text: str) -> Vec<Token> {
+    let tokens: Vec<Token> = []
+    let k: u64 = 0
+    while k < text.len() {
+        let start = k
+        let d = std.text.decode_char(text, k)
+        let digits = digit_en(text, k)
+        if digits {
+            while digit_en(text, k) { k += 1 }
+            if k < text.len() && (text.byte(k) == 44 || text.byte(k) == 46) && digit_en(text, k + 1) {
+                k += 1
+                while digit_en(text, k) { k += 1 }
+            }
+        } else if std.text.is_alphabetic(d.c) {
+            while k < text.len() {
+                let e = std.text.decode_char(text, k)
+                if !std.text.is_alphabetic(e.c) { break }
+                k += e.len
+            }
+        } else {
+            k += d.len
+            continue
+        }
+        tokens.push(Token { start: start, end: k, digits: digits, lower: std.text.lower(text[start..k]) })
+    }
+    tokens
+}
+
+/// An integer with its scales. `round`: (multiplier, scale token) of a round multiple of a million
+/// or a billion, which keeps its word ("2 millions").
+struct Whole { value: u64, end: u64, round: Option<(u64, u64)> }
+
+/// A number read starting from a token.
+struct Number {
+    /// As digits: "25", "3,5", "2 millions".
+    text: str
+    /// The value of a plain integer, for hours and cents.
+    whole: Option<u64>
+    end: u64
+    /// "un", "une" or "one" alone.
+    only_one: bool
+    /// Already written as digits in the text.
+    digits: bool
+}
+
+/// What replaces the tokens up to `end`.
+struct Rendered { end: u64, text: str }
+
+struct Analysis {
+    text: str
+    tokens: Vec<Token>
+    /// The token is tied to the previous one.
+    tied: Vec<bool>
+    /// First token of the number being read.
+    start: u64
+}
+
+priv fn Analysis.new(text: str) -> Analysis {
+    let tokens = split(text)
+    let tied: Vec<bool> = []
+    for j in 0..tokens.len() { tied.push(j > 0 && binder(text[tokens[j - 1].end..tokens[j].start])) }
+    Analysis { text: text.clone(), tokens: move tokens, tied: move tied, start: 0 }
+}
+
+priv fn Analysis.hyphen(a: Analysis, j: u64) -> bool { a.text[a.tokens[j - 1].end..a.tokens[j].start] == "-" }
+
+/// Token `j` continues the current number.
+priv fn Analysis.follows(a: Analysis, j: u64) -> bool { j < a.tokens.len() && (j == a.start || a.tied[j]) }
+
+/// Word `j` of the current number, "" if there is none.
+priv fn Analysis.word(a: Analysis, j: u64) -> str { if a.follows(j) && !a.tokens[j].digits { a.tokens[j].lower.clone() } else { "" } }
+
+/// The word just before token `j`, "" if it is not tied to it.
+priv fn Analysis.before(a: Analysis, j: u64) -> str { if j > 0 && a.tied[j] && !a.tokens[j - 1].digits { a.tokens[j - 1].lower.clone() } else { "" } }
+
+priv fn Analysis.is_number(a: Analysis, j: u64) -> bool { a.tokens[j].digits || number_word(a.tokens[j].lower) }
+
+/// The original text of token `j`.
+priv fn Analysis.raw(a: Analysis, j: u64) -> str { a.text[a.tokens[j].start..a.tokens[j].end].clone() }
+
+// ---- French -----------------------------------------------------------------------------------
+
+priv fn Analysis.nineteen_fr(a: Analysis, j: u64) -> Option<(u64, u64)> {
+    let w = a.word(j)
+    if w == "dix" {
+        if units_fr(a.word(j + 1)) is .Some(u) && u >= 7 { return .Some((10 + u, j + 2)) }
+        return .Some((10, j + 1))
+    }
+    if ado_fr(w) is .Some(v) { return .Some((v, j + 1)) }
+    .None
+}
+
+/// 1 to 9.
+priv fn Analysis.nonzero_units_fr(a: Analysis, j: u64) -> Option<(u64, u64)> {
+    if units_fr(a.word(j)) is .Some(u) && u > 0 { return .Some((u, j + 1)) }
+    .None
+}
+
+/// 0 to 99.
+priv fn Analysis.below_hundred_fr(a: Analysis, j: u64) -> Option<(u64, u64)> {
+    let w = a.word(j)
+    let k = j + 1
+    let w2 = a.word(k)
+    if w == "quatre" {
+        if w2 == "vingts" { return .Some((80, j + 2)) }
+        if w2 == "vingt" {
+            let remaining = a.nineteen_fr(j + 2) ?? (a.nonzero_units_fr(j + 2) ?? (0, j + 2))
+            return .Some((80 + remaining.0, remaining.1))
+        }
+    }
+    if tens_fr(w) is .Some(d) {
+        if w2 == "et" {
+            let w3 = a.word(k + 1)
+            if w3 == "un" || w3 == "une" { return .Some((d + 1, k + 2)) }
+            if w3 == "onze" && d == 60 { return .Some((71, k + 2)) }
+        }
+        if d == 60 && a.nineteen_fr(k) is .Some(r) { return .Some((60 + r.0, r.1)) }
+        let u = a.nonzero_units_fr(k) ?? (0, k)
+        return .Some((d + u.0, u.1))
+    }
+    if a.nineteen_fr(j) is .Some(r) { return .Some(r) }
+    if units_fr(w) is .Some(u) { return .Some((u, k)) }
+    .None
+}
+
+priv fn Analysis.after_hundred_fr(a: Analysis, base: u64, k: u64) -> Option<(u64, u64)> {
+    if a.below_hundred_fr(k) is .Some(r) && r.0 > 0 { return .Some((base + r.0, r.1)) }
+    .Some((base, k))
+}
+
+priv fn hundred(w: str) -> bool { w == "cent" || w == "cents" }
+
+/// 0 to 1999 ("dix-neuf cent" included).
+priv fn Analysis.below_thousand_fr(a: Analysis, j: u64) -> Option<(u64, u64)> {
+    if hundred(a.word(j)) { return a.after_hundred_fr(100, j + 1) }
+    let m = a.nineteen_fr(j) ?? (a.nonzero_units_fr(j) ?? (0, j))
+    if m.0 >= 2 && hundred(a.word(m.1)) { return a.after_hundred_fr(m.0 * 100, m.1 + 1) }
+    a.below_hundred_fr(j)
+}
+
+// ---- English ----------------------------------------------------------------------------------
+
+priv fn Analysis.below_hundred_en(a: Analysis, j: u64) -> Option<(u64, u64)> {
+    let w = a.word(j)
+    if tens_en(w) is .Some(d) {
+        if units_en(a.word(j + 1)) is .Some(u) && u > 0 { return .Some((d + u, j + 2)) }
+        return .Some((d, j + 1))
+    }
+    if ado_en(w) is .Some(v) { return .Some((v, j + 1)) }
+    if units_en(w) is .Some(v) { return .Some((v, j + 1)) }
+    .None
+}
+
+priv fn Analysis.below_thousand_en(a: Analysis, j: u64) -> Option<(u64, u64)> {
+    if units_en(a.word(j)) is .Some(m) && m > 0 && a.word(j + 1) == "hundred" {
+        let k = j + 2
+        if a.below_hundred_en(if a.word(k) == "and" { k + 1 } else { k }) is .Some(r) && r.0 > 0 { return .Some((m * 100 + r.0, r.1)) }
+        return .Some((m * 100, k))
+    }
+    a.below_hundred_en(j)
+}
+
+// ---- Both -------------------------------------------------------------------------------------
+
+/// The reading that goes furthest; on a tie, the second one.
+priv fn farther(f: Option<(u64, u64)>, e: Option<(u64, u64)>) -> Option<(u64, u64)> {
+    if f is .Some(x) && x.0 > 0 {
+        if e is .Some(y) && y.0 > 0 && y.1 >= x.1 { return e }
+        return f
+    }
+    if e is .Some(y) && y.0 > 0 { return e }
+    .None
+}
+
+priv fn Analysis.whole(a: Analysis, j: u64, fr: bool) -> Option<Whole> {
+    let total: u64 = 0
+    let k = j
+    let last = std.u64.MAX
+    let groups: u64 = 0
+    let round: Option<(u64, u64)> = .None
+    while true {
+        let g = if fr { a.below_thousand_fr(k) } else { a.below_thousand_en(k) }
+        let after = if g is .Some(x) { x.1 } else { k }
+        if scale(a.word(after), fr) is .Some(s) && s < last {
+            // "mille" alone is worth 1000; "million" alone is not a number.
+            let n = if g is .Some(x) { x.0 } else if s == 1000 && fr { 1 } else { 0 }
+            if n == 0 { break }
+            total += n * s
+            round = if groups == 0 && s >= 1000000 { .Some((n, after)) } else { .None }
+            last = s
+            groups += 1
+            k = after + 1
+        } else {
+            if g is .Some(x) {
+                total += x.0
+                k = x.1
+                groups += 1
+                round = .None
+            }
+            break
+        }
+    }
+    if groups == 0 { return .None }
+    .Some(Whole { value: total, end: k, round: if groups == 1 { round } else { .None } })
+}
+
+/// Decimal part: leading zeros, then a number ("zéro cinq" → "05").
+priv fn Analysis.fraction(a: Analysis, start: u64) -> Option<Rendered> {
+    let k = start
+    let s: str = ""
+    while a.word(k) == "zéro" || a.word(k) == "zero" {
+        s.push("0")
+        k += 1
+    }
+    if farther(a.below_thousand_fr(k), a.below_thousand_en(k)) is .Some(r) {
+        s.push("${r.0}")
+        k = r.1
+    }
+    if s.is_empty() { .None } else { .Some(Rendered { end: k, text: move s }) }
+}
+
+priv fn integer_or_nothing(s: str) -> Option<u64> {
+    .Some(std.num.parse_u64(s) catch { Malformed { .. } | std.Overflow { .. } => return .None })
+}
+
+priv fn Analysis.number(a: Analysis, i: u64) -> Option<Number> {
+    let lower = a.tokens[i].lower.clone()
+    if a.tokens[i].digits { return .Some(Number { whole: integer_or_nothing(lower), text: move lower, end: i + 1, only_one: false, digits: true }) }
+    let fr = a.whole(i, true)
+    let en = a.whole(i, false)
+    let english = if fr is .Some(f) { if en is .Some(n) { n.end > f.end } else { false } } else { true }
+    let .Some(n) = (if english { move en } else { move fr }) else { return .None }
+    let e = n.end
+    let only_one = e == i + 1 && is_one(lower)
+    if n.round is .Some(r) { return .Some(Number { text: "${r.0} ${a.raw(r.1)}", whole: .None, end: e, only_one: only_one, digits: false }) }
+    let binding = a.word(e)
+    let sep = if binding == "virgule" { "," } else if binding == "point" { "." } else { "" }
+    if !sep.is_empty() && a.fraction(e + 1) is .Some(f) {
+        let text = "${n.value}$sep${f.text}"
+        let end = f.end
+        if among(a.word(end), ["million", "millions", "milliard", "milliards", "billion", "billions"]) {
+            text.push(" ")
+            text.push(a.raw(end))
+            end += 1
+        }
+        return .Some(Number { text: move text, whole: .None, end: end, only_one: false, digits: false })
+    }
+    .Some(Number { text: "${n.value}", whole: .Some(n.value), end: e, only_one: only_one, digits: false })
+}
+
+/// Minutes or cents: 1 to 99, in words or in digits.
+priv fn Analysis.below_hundred(a: Analysis, k: u64) -> Option<(u64, u64)> {
+    if a.follows(k) && a.tokens[k].digits {
+        if integer_or_nothing(a.tokens[k].lower) is .Some(v) && v >= 1 && v <= 99 { return .Some((v, k + 1)) }
+        return .None
+    }
+    farther(a.below_hundred_fr(k), a.below_hundred_en(k))
+}
+
+priv fn two_digits(n: u64) -> str { if n < 10 { "0$n" } else { "$n" } }
+
+/// Percent, euros, hours.
+priv fn Analysis.suffix(a: Analysis, i: u64, nb: Number) -> Option<Rendered> {
+    let e = nb.end
+    let w = a.word(e)
+    let t = nb.text.clone()
+    if (w == "pour" || w == "per") && a.word(e + 1) == "cent" { return .Some(Rendered { end: e + 2, text: "$t %" }) }
+    if w == "pourcent" || w == "percent" { return .Some(Rendered { end: e + 1, text: "$t %" }) }
+    if w == "euro" || w == "euros" {
+        if nb.whole.is_some() && a.below_hundred(e + 1) is .Some(c) {
+            let word = a.word(c.1)
+            return .Some(Rendered { end: if word == "centime" || word == "centimes" { c.1 + 1 } else { c.1 }, text: "$t,${two_digits(c.0)} €" })
+        }
+        return .Some(Rendered { end: e + 1, text: "$t €" })
+    }
+    if w == "heure" || w == "heures" {
+        let .Some(h) = nb.whole else { return .None }
+        if h > 23 { return .None }
+        if a.word(e + 1) == "et" {
+            let q = a.word(e + 2)
+            if q == "quart" { return .Some(Rendered { end: e + 3, text: "${h}h15" }) }
+            if q == "demie" || q == "demi" { return .Some(Rendered { end: e + 3, text: "${h}h30" }) }
+        }
+        // "deux heures cinq minutes" is a duration: do not join it.
+        if a.below_hundred(e + 1) is .Some(m) && m.0 <= 59 && !among(a.word(m.1), ["minute", "minutes"]) { return .Some(Rendered { end: m.1, text: "${h}h${two_digits(m.0)}" }) }
+        // Without minutes, it takes "à", "vers" or "dès"; "dans deux heures" is a duration.
+        if among(a.before(i), ["à", "vers", "dès"]) { return .Some(Rendered { end: e + 1, text: "${h}h" }) }
+    }
+    .None
+}
+
+/// A number alone, without a unit; `.None` if it must stay in words.
+priv fn Analysis.simple(a: Analysis, i: u64, nb: Number) -> Option<Rendered> {
+    if nb.digits || (nb.end < a.tokens.len() && a.tied[nb.end] && a.is_number(nb.end)) { return .None }
+    let after = a.word(nb.end)
+    if nb.only_one && !measure(after) { return .None }
+    if nb.end == i + 1 {
+        let before = a.before(i)
+        let w = a.tokens[i].lower.clone()
+        let idiom = match w {
+            // "de zéro", "tout neuf".
+            "zéro" | "zero" | "neuf" => among(before, ["de", "à", "tout", "toute", "flambant"]) && !among(after, ["à", "au", "et"])
+            // "mille mercis", "cent fois".
+            "mille" | "cent" => among(after, ["fois", "merci", "mercis", "excuses", "pardons", "choses", "raisons"]) || (before == "pour" && w == "cent")
+            // The French word "four": the kitchen oven.
+            "four" => among(before, ["le", "un", "du", "au", "ce", "mon", "ton", "son", "notre", "votre", "leur"])
+            // "tous les deux".
+            "deux" | "trois" => before == "les" && among(a.before(i - 1), ["tous", "toutes"])
+            _ => false
+        }
+        if idiom { return .None }
+    }
+    .Some(Rendered { end: nb.end, text: nb.text.clone() })
+}
+
+/// The number that starts at token `i`, if it should be written as digits.
+priv fn Analysis.sentence(mut a: Analysis, i: u64) -> Option<Rendered> {
+    if !a.is_number(i) && !is_one(a.tokens[i].lower) { return .None }
+    // Hyphenated to a preceding word ("Saint-Trois"), or continuation of a number.
+    if i > 0 && a.tied[i] && (a.hyphen(i) || a.is_number(i - 1) || is_one(a.tokens[i - 1].lower)) { return .None }
+    a.start = i
+    let .Some(nb) = a.number(i) else { return .None }
+    let rendered = a.suffix(i, nb)
+    if rendered.is_none() { rendered = a.simple(i, nb) }
+    let .Some(r) = rendered else { return .None }
+    // Hyphenated to the next word ("quatre-quarts").
+    if r.end < a.tokens.len() && a.tied[r.end] && a.hyphen(r.end) { return .None }
+    .Some(move r)
+}
+
+/// Writes as digits the numbers dictated in words.
+pub fn normalize(text: str) -> str {
+    let a = Analysis.new(text)
+    let output: str = ""
+    let cursor: u64 = 0
+    let i: u64 = 0
+    while i < a.tokens.len() {
+        if a.sentence(i) is .Some(r) {
+            output.push(text[cursor..a.tokens[i].start])
+            output.push(r.text)
+            cursor = a.tokens[r.end - 1].end
+            i = r.end
+        } else { i += 1 }
+    }
+    output.push(text[cursor..text.len()])
+    output
+}

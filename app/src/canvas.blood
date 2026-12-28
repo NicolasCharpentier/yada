@@ -1,0 +1,336 @@
+/// The canvas: what a theme fills in for each frame. It is a plain list of operations with no side
+/// effects; `Canvas.submit` hands it to the Metal engine (`native/canvas.m`), which replays it after
+/// Blood's own rendering. Units: points; origin at the top left of the window.
+/// Colors are encoded sRGB, `0..1`, straight alpha.
+namespace yada.canvas
+
+/// Native rendering engine. Main thread only.
+pub extern service Native {
+    fn submit(host: u64, numbers: [f32], octets: [u8]) = "yt_submit"
+    fn detach(host: u64) = "yt_detach"
+    fn prepare(batch: [u8]) = "yt_prepare"
+    fn prewarm(host: u64, numbers: [f32], octets: [u8]) = "yt_prewarm"
+    fn errors() -> u32 = "yt_errors"
+    fn last_error(mut o: [u8]) -> u64 = "yt_last_error"
+    fn reload() -> u32 = "yt_reload"
+    fn measure(typeface: [u8], size: f32, weight: f32, letter_spacing: f32, text: [u8]) -> f32 = "yt_measure"
+    fn metrics(typeface: [u8], size: f32, weight: f32, mut o: [f32]) = "yt_metrics"
+    fn cut_text(typeface: [u8], size: f32, weight: f32, letter_spacing: f32, text: [u8], width: f32, mut o: [u32]) -> u32 = "yt_cut_text"
+    fn abscissa(typeface: [u8], size: f32, weight: f32, letter_spacing: f32, text: [u8], octet: u32) -> f32 = "yt_abscissa"
+    fn byte_at(typeface: [u8], size: f32, weight: f32, letter_spacing: f32, text: [u8], x: f32) -> u32 = "yt_byte_at"
+
+    // The frame clock, locked to the screen (native/cadence.m).
+    fn cadence_wait(host: u64) -> f64 = "yt_cadence_wait"
+    fn cadence_stop() = "yt_cadence_stop"
+    fn appear() = "yt_appear"
+    fn surfaced() -> f64 = "yt_surfaced"
+    fn stay_awake(host: u64) = "yt_stay_awake"
+    fn wakeup_at(t: f64) = "yt_wakeup_at"
+
+    // Measures the frames actually displayed (native/smoothness.m); no effect while it is closed.
+    fn smoothness_open(host: u64, offscreen: u32) -> u32 = "yt_smoothness_open"
+    fn smoothness_stage(k: u32) = "yt_smoothness_stage"
+    fn smoothness_frame(t: f64, phase: u32, age: f32, rest: u32) = "yt_smoothness_frame"
+    fn smoothness_report(name: [u8]) -> u32 = "yt_smoothness_report"
+    fn smoothness_total() -> u32 = "yt_smoothness_total"
+}
+
+/// Encoded sRGB color, straight alpha.
+@derive(Copy, Eq, Show)
+pub struct Color { pub r: f32 = 0.0, pub v: f32 = 0.0, pub b: f32 = 0.0, pub a: f32 = 1.0 }
+
+/// `hex(0xFFCC00, 0.8)`.
+pub fn hex(rgb: u32, a: f32 = 1.0) -> Color {
+    Color {
+        r: ((rgb >> 16) & 255).to_f32() / 255.0
+        v: ((rgb >> 8) & 255).to_f32() / 255.0
+        b: (rgb & 255).to_f32() / 255.0
+        a: a
+    }
+}
+
+pub fn Color.with_alpha(c: Color, a: f32) -> Color { Color { r: c.r, v: c.v, b: c.b, a: a } }
+
+pub fn Color.to(c: Color, d: Color, k: f32) -> Color {
+    Color { r: c.r + (d.r - c.r) * k, v: c.v + (d.v - c.v) * k, b: c.b + (d.b - c.b) * k, a: c.a + (d.a - c.a) * k }
+}
+
+@derive(Copy, Eq, Show)
+pub struct Rect { pub x: f32 = 0.0, pub y: f32 = 0.0, pub l: f32 = 0.0, pub h: f32 = 0.0 }
+
+/// Rectangle grown by `m` points on each side (room for a glow or a shadow).
+pub fn Rect.margin(r: Rect, m: f32) -> Rect { Rect { x: r.x - m, y: r.y - m, l: r.l + 2.0 * m, h: r.h + 2.0 * m } }
+
+pub fn Rect.holds(r: Rect, x: f32, y: f32) -> bool { x >= r.x && y >= r.y && x < r.x + r.l && y < r.y + r.h }
+
+/// `family`: "" (San Francisco), "arrondi" (rounded), "serif", "mono", or an installed family
+/// ("Avenir Next"). `weight`: 100 to 900.
+@derive(Eq, Show)
+pub struct Typeface { pub family: str = "", pub size: f32 = 15.0, pub weight: f32 = 500.0, pub letter_spacing: f32 = 0.0 }
+
+/// Shadow (or light rim) of a letter. `blur`: 0 sharp, 1 blurred over 1 pt, 4 wide (4 pt).
+@derive(Copy, Eq, Show)
+pub struct Shadow { pub color: Color = Color { a: 0.0 }, pub dx: f32 = 0.0, pub dy: f32 = 0.0, pub blur: f32 = 0.0 }
+
+/// Ink of the built-in text shader: top-to-bottom gradient, two shadows, left-to-right reveal
+/// (`0..1`) and opacity.
+@derive(Copy, Eq, Show)
+pub struct Ink {
+    pub top: Color = Color {}
+    pub bottom: Color = Color {}
+    pub shadow: Shadow = Shadow {}
+    pub shadow2: Shadow = Shadow {}
+    pub revealed: f32 = 1.0
+    pub opacity: f32 = 1.0
+}
+
+pub fn Ink.plain(c: Color) -> Ink { Ink { top: c, bottom: c } }
+
+/// Values passed to every shader (`g` in MSL). Filled in by the core from the state.
+@derive(Copy, Eq, Show)
+pub struct Globals {
+    pub time: f32 = 0.0
+    pub level: f32 = 0.0
+    pub dark: f32 = 0.0
+    pub phase: f32 = 0.0
+    pub age: f32 = 0.0
+    pub opening: f32 = 0.0
+    pub editing: f32 = 0.0
+    pub sending: f32 = 0.0
+    pub finalizing: f32 = 0.0
+    pub target_x: f32 = -1.0
+    pub target_y: f32 = -1.0
+}
+
+pub struct Canvas {
+    priv numbers: Vec<f32>
+    priv octets: std.bytes.Bytes
+    /// Window size.
+    pub l: f32
+    pub h: f32
+}
+
+pub fn Canvas.new(l: f32, h: f32) -> Canvas {
+    Canvas { numbers: [], octets: std.bytes.Bytes.new(), l: l, h: h }
+}
+
+/// Empties the canvas for a new frame, without releasing its memory.
+pub fn Canvas.begin(mut t: Canvas, l: f32, h: f32, g: Globals) {
+    t.numbers.clear()
+    t.octets.clear()
+    t.l = l
+    t.h = h
+    t.globals(g)
+}
+
+/// Places a whole scene of `r.l` × `r.h` points here: everything that follows is in its coordinate
+/// space, clipped to its frame, with its own globals. Used by the showcase.
+pub fn Canvas.framing(mut t: Canvas, r: Rect, g: Globals) {
+    t.op(9.0, [1.0, r.x, r.y, r.l, r.h])
+    t.globals(g)
+}
+
+pub fn Canvas.without_frame(mut t: Canvas) { t.op(9.0, [0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+priv fn Canvas.globals(mut t: Canvas, g: Globals) {
+    t.op(1.0, [0.0, 0.0, 0.0, g.time, g.level, g.dark, g.phase, g.age, g.opening, g.editing, g.sending, g.finalizing, g.target_x, g.target_y, 0.0, 0.0])
+}
+
+priv fn Canvas.op(mut t: Canvas, code: f32, body: [f32]) {
+    t.numbers.push(code)
+    t.numbers.push((body.len() + 2).to_f32())
+    for x in body { t.numbers.push(x) }
+}
+
+/// Opens an operation whose length is only known at the end; returns its position.
+priv fn Canvas.open(mut t: Canvas, code: f32) -> u64 {
+    let i = t.numbers.len()
+    t.numbers.push(code)
+    t.numbers.push(0.0)
+    i
+}
+
+priv fn Canvas.close(mut t: Canvas, i: u64) {
+    t.numbers[i + 1] = (t.numbers.len() - i).to_f32()
+}
+
+priv fn Canvas.to_string(mut t: Canvas, s: str) {
+    t.numbers.push(t.octets.len().to_f32())
+    t.numbers.push(s.len().to_f32())
+    t.octets.push_str(s)
+}
+
+priv fn Canvas.four(mut t: Canvas, r: Rect) {
+    t.numbers.push(r.x)
+    t.numbers.push(r.y)
+    t.numbers.push(r.l)
+    t.numbers.push(r.h)
+}
+
+priv fn Canvas.tint(mut t: Canvas, c: Color) {
+    t.numbers.push(c.r)
+    t.numbers.push(c.v)
+    t.numbers.push(c.b)
+    t.numbers.push(c.a)
+}
+
+priv fn Canvas.rest(mut t: Canvas, p: [f32]) { for x in p { t.numbers.push(x) } }
+
+/// A rectangle filled by a theme shader. `shader`: "theme_folder.function".
+/// `p`: up to 256 floats, read as `p[i]` in the shader.
+pub fn Canvas.layer(mut t: Canvas, shader: str, r: Rect, p: [f32]) { t.layer_op(shader, r, p, 0.0) }
+
+/// Like `layer`, and the shader can also read what is already drawn underneath in `background`
+/// (refraction, blur). Costs a copy of the drawn area: keep it to one or two layers.
+pub fn Canvas.layer_on_background(mut t: Canvas, shader: str, r: Rect, p: [f32]) { t.layer_op(shader, r, p, 1.0) }
+
+priv fn Canvas.layer_op(mut t: Canvas, shader: str, r: Rect, p: [f32], reads: f32) {
+    let i = t.open(2.0)
+    t.to_string(shader)
+    t.four(r)
+    t.numbers.push(reads)
+    t.rest(p)
+    t.close(i)
+}
+
+/// A line of text with the built-in ink. `x`: left edge; `y`: baseline.
+pub fn Canvas.text(mut t: Canvas, s: str, x: f32, y: f32, typeface: Typeface, e: Ink) {
+    let i = t.open_text("canvas_text", s, x, y, typeface, 1.0)
+    t.tint(e.top)
+    t.tint(e.bottom)
+    t.shadow(e.shadow)
+    t.shadow(e.shadow2)
+    t.numbers.push(e.revealed)
+    t.numbers.push(e.opacity)
+    t.close(i)
+}
+
+priv fn Canvas.shadow(mut t: Canvas, o: Shadow) {
+    t.tint(o.color)
+    t.numbers.push(o.dx)
+    t.numbers.push(o.dy)
+    t.numbers.push(o.blur)
+    t.numbers.push(0.0)
+}
+
+/// A line of text painted by a theme shader: there, `tex` is the letter mask (coverage, fine blur,
+/// wide blur, signed distance; see `src/canvas.metal`). `net` snaps the letters to the pixels: set
+/// it to `false` for text that moves slowly.
+pub fn Canvas.text_with(mut t: Canvas, shader: str, s: str, x: f32, y: f32, typeface: Typeface, p: [f32], net: bool = true) {
+    let i = t.open_text(shader, s, x, y, typeface, if net { 1.0 } else { 0.0 })
+    t.rest(p)
+    t.close(i)
+}
+
+priv fn Canvas.open_text(mut t: Canvas, shader: str, s: str, x: f32, y: f32, typeface: Typeface, net: f32) -> u64 {
+    let i = t.open(3.0)
+    t.to_string(shader)
+    t.to_string(typeface.family)
+    t.to_string(s)
+    t.rest([x, y, typeface.size, typeface.weight, typeface.letter_spacing, net])
+    i
+}
+
+/// Rounded rectangle with a vertical gradient and an optional border (`stroke` in points).
+pub fn Canvas.flat_rect(mut t: Canvas, r: Rect, radius: f32, top: Color, bottom: Color, stroke: f32 = 0.0, border: Color = Color {}) {
+    t.layer("canvas_flat", r, [top.r, top.v, top.b, top.a, bottom.r, bottom.v, bottom.b, bottom.a, radius, stroke, border.r, border.v, border.b, border.a])
+}
+
+/// Drop shadow of a rounded rectangle, spread over `blur` points.
+pub fn Canvas.cast_shadow(mut t: Canvas, r: Rect, radius: f32, blur: f32, c: Color) {
+    t.layer("canvas_shadow", r.margin(blur), [c.r, c.v, c.b, c.a, radius, blur])
+}
+
+/// Places Blood's interface (the theme's `interface` view) at this point in the stack. Without this
+/// call it stays underneath.
+pub fn Canvas.interface(mut t: Canvas, r: Rect, opacity: f32 = 1.0) { t.interface_with("canvas_interface", r, [opacity]) }
+
+/// Like `interface`, with a theme shader that reads it from `tex`.
+pub fn Canvas.interface_with(mut t: Canvas, shader: str, r: Rect, p: [f32]) {
+    let i = t.open(4.0)
+    t.to_string(shader)
+    t.four(r)
+    t.rest(p)
+    t.close(i)
+}
+
+/// Everything that follows, up to `finish_group`, is drawn separately in `r`, then placed as one piece
+/// by a shader that reads it from `tex` (fade, dissolve, distortion). Leave some margin.
+pub fn Canvas.group(mut t: Canvas, r: Rect) { t.op(5.0, [r.x, r.y, r.l, r.h]) }
+
+pub fn Canvas.finish_group(mut t: Canvas, opacity: f32 = 1.0) { t.finish_group_with("canvas_copy", [opacity]) }
+
+/// Places the group with a theme shader.
+pub fn Canvas.finish_group_with(mut t: Canvas, shader: str, p: [f32]) {
+    let i = t.open(6.0)
+    t.to_string(shader)
+    t.rest(p)
+    t.close(i)
+}
+
+/// Transforms what follows: scale and rotation (radians) around (`cx`, `cy`), then offset.
+pub fn Canvas.transform(mut t: Canvas, cx: f32, cy: f32, scale: f32 = 1.0, angle: f32 = 0.0, dx: f32 = 0.0, dy: f32 = 0.0) {
+    let c = std.f32.cos(angle) * scale
+    let s = std.f32.sin(angle) * scale
+    t.op(7.0, [c, s, -s, c, cx + dx - c * cx + s * cy, cy + dy - s * cx - c * cy])
+}
+
+pub fn Canvas.without_transform(mut t: Canvas) { t.op(7.0, [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]) }
+
+/// Clips what follows to `r` (ignoring `transform`).
+pub fn Canvas.clip(mut t: Canvas, r: Rect) { t.op(8.0, [1.0, r.x, r.y, r.l, r.h]) }
+
+pub fn Canvas.without_clip(mut t: Canvas) { t.op(8.0, [0.0, 0.0, 0.0, 0.0, 0.0]) }
+
+/// Number of pending floats (tests, budget).
+pub fn Canvas.mass(t: Canvas) -> u64 { t.numbers.len() }
+
+/// True if a string (shader name, font or text) contains `s` (tests).
+pub fn Canvas.mentions(t: Canvas, s: str) -> bool {
+    let all = std.text.from_utf8_slice(t.octets.view_of()) catch { Malformed { .. } => return false }
+    all.contains(s)
+}
+
+/// Hands the frame to the engine; it is drawn at the window's next render.
+pub fn Canvas.submit(t: Canvas, host: u64) needs { Native } {
+    Native.submit(host, t.numbers.view_of(), t.octets.view_of())
+}
+
+/// Prepares the canvas's texts without drawing anything.
+pub fn Canvas.prewarm(t: Canvas, host: u64) needs { Native } {
+    Native.prewarm(host, t.numbers.view_of(), t.octets.view_of())
+}
+
+// ---- Measuring text ---------------------------------------------------------------------
+
+/// Width of a line, in points (cached on the native side).
+pub fn measure(s: str, p: Typeface) -> f32 needs { Native } {
+    Native.measure(p.family, p.size, p.weight, p.letter_spacing, s)
+}
+
+@derive(Copy, Eq, Show)
+pub struct Metrics { pub ascending: f32, pub falling: f32, pub line_spacing: f32, pub height_x: f32 }
+
+pub fn metrics(p: Typeface) -> Metrics needs { Native } {
+    let o: Vec<f32> = Vec.filled<f32>(4, 0.0)
+    Native.metrics(p.family, p.size, p.weight, mut o.items.slice_mut(0, 4))
+    Metrics { ascending: o[0], falling: o[1], line_spacing: o[2], height_x: o[3] }
+}
+
+/// Wraps a paragraph at `width` points; each element is the byte where a line starts.
+pub fn cut_text(s: str, p: Typeface, width: f32) -> Vec<u32> needs { Native } {
+    let max: u64 = 512
+    let o: Vec<u32> = Vec.filled<u32>(max, 0)
+    let n = Native.cut_text(p.family, p.size, p.weight, p.letter_spacing, s, width, mut o.items.slice_mut(0, max)).to_u64()
+    o.slice(0, std.num.min(n, max))
+}
+
+/// Caret x position before byte `octet` of a line.
+pub fn abscissa(line: str, p: Typeface, octet: u64) -> f32 needs { Native } {
+    Native.abscissa(p.family, p.size, p.weight, p.letter_spacing, line, octet.to_u32())
+}
+
+/// Byte closest to position `x` on a line.
+pub fn byte_at(line: str, p: Typeface, x: f32) -> u64 needs { Native } {
+    Native.byte_at(p.family, p.size, p.weight, p.letter_spacing, line, x).to_u64()
+}

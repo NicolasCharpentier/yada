@@ -1,0 +1,158 @@
+/// The permissions screen of the first launch: a glass card, two lines (microphone, accessibility), a
+/// foot. Driven with the keyboard or the mouse.
+namespace yada.themes.gallium.permissions
+
+/// Layer: the card and room for its shadow.
+const MARGIN: f32 = 36.0
+const CARD_W: f32 = 432.0
+const CARD_H: f32 = 284.0
+const PAD: f32 = 22.0
+const INTERIOR: f32 = CARD_W - 2.0 * PAD
+const LINE_H: f32 = 52.0
+const BUTTON_H: f32 = 28.0
+/// The content is split into three evenly spaced blocks; tops of the two lines and of the foot.
+const Y_LINES: f32 = 100.5
+const Y_FOOT: f32 = CARD_H - PAD - BUTTON_H
+/// Window fades.
+const ENTRY: f32 = 0.14
+const OUTPUT: f32 = 0.11
+
+const TITLE: str = "Autorisations requises"
+const SUBTITLE: str = "Yada en a besoin pour écouter le micro, placer l'overlay et insérer le texte."
+const HINT: str = "Se ferme automatiquement dès que tout est autorisé."
+const HINT_END: str = "Tout est autorisé."
+const LATER: str = "Plus tard (Échap)"
+
+priv fn sf(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { size: size, weight: weight } }
+
+/// Tints of the card; `n`: night, 0 to 1.
+priv fn ink(n: f32, light: f32, night: f32) -> yada.canvas.Color { yada.canvas.hex(0x121317, light).to(yada.canvas.hex(0xFFFFFF, night), n) }
+priv fn accent(n: f32, light: f32, night: f32) -> yada.canvas.Color { yada.canvas.hex(0x007AFF, light).to(yada.canvas.hex(0x4A9EFF, night), n) }
+priv fn green(n: f32, light: f32, night: f32) -> yada.canvas.Color { yada.canvas.hex(0x1F8845, light).to(yada.canvas.hex(0x6ED68F, night), n) }
+priv fn ambre(n: f32, light: f32, night: f32) -> yada.canvas.Color { yada.canvas.hex(0xB86B10, light).to(yada.canvas.hex(0xF5B862, night), n) }
+
+/// A line of text; `y`: top of the line, which is `lh` high.
+priv fn write(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas.Typeface, lh: f32, c: yada.canvas.Color) needs { yada.canvas.Native } {
+    if c.a <= 0.0 { return }
+    t.text_with("gallium.ink", s, x, y + yada.themes.gallium.baseline(p, lh), p, [c.r, c.v, c.b, c.a, p.size])
+}
+
+priv fn paragraph(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas.Typeface, lh: f32, width: f32, c: yada.canvas.Color) needs { yada.canvas.Native } {
+    let d = yada.canvas.cut_text(s, p, width)
+    for i in 0..d.len() {
+        let end = if i + 1 < d.len() { d[i + 1].to_u64() } else { s.len() }
+        write(mut t, s[d[i].to_u64()..end].trim(), x, y + i.to_f32() * lh, p, lh, c)
+    }
+}
+
+priv fn veil_over(c: yada.canvas.Color, o: f32) -> yada.canvas.Color { c.with_alpha(c.a * o) }
+
+/// Button or pill: text centered in a rounded rectangle with a rim. `o`: opacity.
+priv fn capsule(mut t: yada.canvas.Canvas, r: yada.canvas.Rect, radius: f32, s: str, p: yada.canvas.Typeface, background: yada.canvas.Color, rim: yada.canvas.Color, c: yada.canvas.Color, o: f32) needs { yada.canvas.Native } {
+    if o <= 0.0 { return }
+    t.flat_rect(r, radius, veil_over(background, o), veil_over(background, o), 1.0, veil_over(rim, o))
+    write_into(mut t, r, s, p, veil_over(c, o))
+}
+
+priv fn write_into(mut t: yada.canvas.Canvas, r: yada.canvas.Rect, s: str, p: yada.canvas.Typeface, c: yada.canvas.Color) needs { yada.canvas.Native } {
+    let lh = p.size * 1.25
+    write(mut t, s, r.x + (r.l - yada.canvas.measure(s, p)) * 0.5, r.y + (r.h - lh) * 0.5, p, lh, c)
+}
+
+priv fn button_typeface() -> yada.canvas.Typeface { sf(12.0, 560.0) }
+priv fn pill_typeface() -> yada.canvas.Typeface { sf(11.0, 540.0) }
+
+priv fn mic_button(p: yada.state.Permissions) -> str { if p.mic is .Refused { "Ouvrir Réglages" } else { "Autoriser" } }
+priv fn foot_button(p: yada.state.Permissions) -> str { if p.all() { yada.drawing.PERM_DONE } else { LATER } }
+
+/// Button aligned on its right edge, `right`.
+priv fn button(s: str, right: f32, y: f32) -> yada.canvas.Rect needs { yada.canvas.Native } {
+    let l = yada.canvas.measure(s, button_typeface()) + 24.0
+    yada.canvas.Rect { x: right - l, y: y, l: l, h: BUTTON_H }
+}
+
+pub fn zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } {
+    let p = e.permissions
+    let c = yada.canvas.Rect {
+        x: std.f32.round(std.f32.max((e.l - CARD_W) * 0.5 - MARGIN, 0.0)) + MARGIN
+        y: std.f32.round(std.f32.max((e.h - CARD_H - 2.0 * MARGIN) * 0.42, 24.0)) + MARGIN
+        l: CARD_W
+        h: CARD_H
+    }
+    let right = c.x + CARD_W - PAD - 14.0
+    let y = c.y + Y_LINES + (LINE_H - BUTTON_H) * 0.5
+    yada.contracts.PermissionsZones {
+        card: c
+        mic: if p.mic is .Granted { yada.canvas.Rect {} } else { button(mic_button(p), right, y) }
+        accessibility: if p.accessibility { yada.canvas.Rect {} } else { button("Autoriser", right, y + LINE_H + 8.0) }
+        close: button(foot_button(p), c.x + CARD_W - PAD, c.y + Y_FOOT)
+    }
+}
+
+/// Tint between idle, keyboard choice (`c`) and hover (`s`).
+priv fn tint(idle: yada.canvas.Color, choice: yada.canvas.Color, hover: yada.canvas.Color, c: f32, s: f32) -> yada.canvas.Color { idle.to(choice, c).to(hover, s) }
+
+/// A permission: name and usage on the left, pill then button on the right. `ok`: from requested (0) to
+/// granted (1); `c` and `s`: chosen with the keyboard, hovered.
+priv fn line(mut t: yada.canvas.Canvas, n: f32, r: yada.canvas.Rect, name: str, usage: str, waiting: str, grant_progress: str, b: yada.canvas.Rect, action: str, ok: f32, c: f32, s: f32) needs { yada.canvas.Native } {
+    let background = tint(ink(n, 0.03, 0.035), ink(n, 0.05, 0.07), accent(n, 0.07, 0.10), c, s)
+    t.flat_rect(r, 13.0, background, background, 1.0, tint(ink(n, 0.09, 0.08), ink(n, 0.16, 0.16), accent(n, 0.34, 0.36), c, s))
+    let o = 0.94 - 0.32 * ok
+    write(mut t, name, r.x + 14.0, r.y + 9.5, sf(13.5, 560.0), 17.0, ink(n, o, o))
+    write(mut t, usage, r.x + 14.0, r.y + 28.5, sf(11.2, 430.0), 14.0, ink(n, 0.52, 0.52))
+    // The waiting pill and its button fade out, then "Autorisé" takes their place.
+    let share = 1.0 - yada.curves.sat(ok * 2.0)
+    let comes = yada.curves.sat(ok * 2.0 - 1.0)
+    let l = yada.canvas.measure(grant_progress, pill_typeface()) + 18.0
+    capsule(mut t, yada.canvas.Rect { x: r.x + r.l - 14.0 - l, y: r.y + 15.0, l: l, h: 22.0 }, 11.0, grant_progress, pill_typeface(), green(n, 0.11, 0.13), green(n, 0.26, 0.24), green(n, 0.96, 0.96), comes)
+    let la = yada.canvas.measure(waiting, pill_typeface()) + 18.0
+    capsule(mut t, yada.canvas.Rect { x: b.x - 8.0 - la, y: r.y + 15.0, l: la, h: 22.0 }, 11.0, waiting, pill_typeface(), ambre(n, 0.11, 0.13), ambre(n, 0.26, 0.24), ambre(n, 0.96, 0.96), share)
+    capsule(mut t, b, 9.0, action, button_typeface(), tint(ink(n, 0.06, 0.08), accent(n, 0.14, 0.22), accent(n, 0.20, 0.34), c, s), tint(ink(n, 0.14, 0.14), accent(n, 0.40, 0.52), accent(n, 0.56, 0.72), c, s), ink(n, 0.88, 0.90).to(yada.canvas.hex(0x007AFF, 0.97).to(yada.canvas.hex(0xFFFFFF, 0.97), n), std.f32.max(c, s)), share)
+}
+
+pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    let p = e.permissions
+    let n = e.dark
+    let z = zones(e)
+    let c = z.card
+    let a = yada.curves.sat((e.t - p.opened_at).to_f32() / ENTRY)
+    if p.closed_at.is_some() { a *= 1.0 - yada.curves.sat(e.from(p.closed_at) / OUTPUT) }
+    if a <= 0.0 { return }
+    if a < 1.0 { t.group(c.margin(MARGIN)) }
+    t.layer("gallium.glass", c.margin(MARGIN), [MARGIN + CARD_W * 0.5, MARGIN + CARD_H * 0.5, CARD_W * 0.5, CARD_H * 0.5, 22.0, n])
+
+    let x = c.x + PAD
+    write(mut t, TITLE, x, c.y + PAD, sf(15.5, 620.0), 19.5, ink(n, 0.94, 0.94))
+    paragraph(mut t, SUBTITLE, x, c.y + PAD + 25.5, sf(12.0, 430.0), 16.0, INTERIOR, ink(n, 0.58, 0.58))
+
+    let f = p.highlights
+    let mouse = f.mouse.x
+    let r = yada.canvas.Rect { x: x, y: c.y + Y_LINES, l: INTERIOR, h: LINE_H }
+    let right = r.x + r.l - 14.0
+    let yb = r.y + (LINE_H - BUTTON_H) * 0.5
+    line(mut t, n, r, "Microphone", "Pour entendre ta dictée", if p.mic is .Refused { "Refusé" } else { "À autoriser" }, "✓ Autorisé", button(mic_button(p), right, yb), mic_button(p), yada.state.grant(p.mic is .Granted, p.mic_at, e.t, 0.0, 0.36), f.mic.x * (1.0 - mouse), f.mic.x * mouse)
+    line(mut t, n, yada.canvas.Rect { y: r.y + LINE_H + 8.0, ..r }, "Accessibilité", "Pour écrire le texte à ton curseur", "Requise", "✓ Autorisée", button("Autoriser", right, yb + LINE_H + 8.0), "Autoriser", yada.state.grant(p.accessibility, p.accessibility_at, e.t, 0.0, 0.36), f.accessibility.x * (1.0 - mouse), f.accessibility.x * mouse)
+
+    let typeface = sf(10.5, 430.0)
+    let finished = yada.state.grant(p.all(), p.all_at(), e.t, 0.0, 0.36)
+    for i in 0..2 {
+        let o = if i == 0 { 1.0 - yada.curves.sat(finished * 2.0) } else { yada.curves.sat(finished * 2.0 - 1.0) }
+        let hint = if i == 0 { HINT } else { HINT_END }
+        if o <= 0.0 { continue }
+        let lines = yada.canvas.cut_text(hint, typeface, INTERIOR - 148.0).len().to_f32()
+        paragraph(mut t, hint, x, z.close.y + (BUTTON_H - 14.0 * lines) * 0.5, typeface, 14.0, INTERIOR - 148.0, veil_over(ink(n, 0.46, 0.46), o))
+    }
+    // The foot button changes its word, and its width, without jumping.
+    let b0 = button(LATER, c.x + CARD_W - PAD, z.close.y)
+    let b1 = button(yada.drawing.PERM_DONE, c.x + CARD_W - PAD, z.close.y)
+    let b = yada.canvas.Rect { x: yada.curves.lerp(b0.x, b1.x, finished), y: b0.y, l: yada.curves.lerp(b0.l, b1.l, finished), h: b0.h }
+    let kc = f.close.x * (1.0 - mouse)
+    let ks = f.close.x * mouse
+    let background = 0.04 + 0.04 * kc + 0.08 * ks
+    let rim = 0.10 + 0.08 * kc + 0.12 * ks
+    let word = ink(n, 0.64 + 0.22 * kc + 0.30 * ks, 0.64 + 0.22 * kc + 0.30 * ks)
+    t.flat_rect(b, 9.0, ink(n, background, background), ink(n, background, background), 1.0, ink(n, rim, rim))
+    write_into(mut t, b, LATER, button_typeface(), veil_over(word, 1.0 - yada.curves.sat(finished * 2.0)))
+    write_into(mut t, b, yada.drawing.PERM_DONE, button_typeface(), veil_over(word, yada.curves.sat(finished * 2.0 - 1.0)))
+    if a < 1.0 { t.finish_group(a) }
+}

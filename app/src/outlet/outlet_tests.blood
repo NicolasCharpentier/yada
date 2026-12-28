@@ -1,0 +1,152 @@
+/// The outlet without network or engine.
+namespace yada.outlet
+
+const FAST: Request = Request.Start { record: false, silence_s: 1.2, wait_s: 8.0 }
+
+priv fn Outlet.said(mut p: Outlet, move e: yada.contracts.EngineEvt) { p.engine(yada.contracts.Reply { dictation: p.dictation, e: move e }, true) }
+
+/// What a client has received; empties the list.
+priv fn Outlet.arrivals(mut p: Outlet, who: u64) -> Vec<Message> {
+    let r: Vec<Message> = []
+    for e in std.mem.take(mut p.effects) { if e is .Say { client, m } && client == who { r.push(m.clone()) } }
+    r
+}
+
+test "outlet: a whole dictation" {
+    let p = Outlet.new()
+    p.request(7, FAST, false)
+    assert p.effects == [Effect.Engine { cmd: .Start { dictation: FIRST + 1, prefix: "", end: yada.contracts.EndRule { words: false, silence_s: 1.2, wait_s: 8.0 } } }]
+    p.effects.clear()
+    p.said(.Transcription { stable: "", tentative: "" })
+    p.said(.Level { v: 0.5 })
+    p.said(.Level { v: 0.25 })
+    p.said(.Transcription { stable: "Mets", tentative: "la suite" })
+    assert p.arrivals(7) == [Message.Listening { ready: true }, Message.Level { v: 0.5 }, Message.Level { v: 0.25 }, Message.Text { stable: "Mets", tentative: " la suite" }]
+    p.said(.Stopped { text: "Mets la suite.", duration_s: 2.0 })
+    assert p.arrivals(7) == [Message.Final { text: "Mets la suite.", duration_s: 2.0 }]
+    assert !p.active()
+}
+
+test "outlet: one dictation at a time, and each to its own" {
+    let p = Outlet.new()
+    p.request(1, FAST, true)
+    assert p.arrivals(1) == [Message.Error { code: "occupe", message: "Une dictée est déjà en cours", end: true }]
+    assert !p.active()
+    p.request(1, FAST, false)
+    p.effects.clear()
+    p.request(2, FAST, false)
+    p.request(2, .Stop, false)
+    p.request(2, .Cancel, false)
+    p.request(2, .Left, false)
+    assert p.effects.len() == 1
+    assert p.active()
+    // A dictation started from the shortcut is none of its business.
+    p.effects.clear()
+    p.engine(yada.contracts.Reply { dictation: 3, e: .Stopped { text: "privé", duration_s: 1.0 } }, true)
+    assert p.effects.is_empty()
+}
+
+test "outlet: a client that leaves frees the microphone, and so does a failure" {
+    let p = Outlet.new()
+    p.request(1, FAST, false)
+    p.effects.clear()
+    p.request(1, .Left, false)
+    assert p.effects == [Effect.Engine { cmd: .Cancel }]
+    assert !p.active()
+    p.request(2, FAST, false)
+    p.effects.clear()
+    p.said(.Error { message: "Modèle final : essai" })
+    assert p.active()
+    p.said(.Failure { message: "Micro non autorisé" })
+    assert !p.active()
+    p.request(3, FAST, false)
+    assert p.active()
+}
+
+/// Plays `s` seconds of simulation, in 40 ms steps, without the levels.
+priv fn Outlet.play(mut p: Outlet, who: u64, from: f64, s: f64) -> Vec<Message> {
+    let r: Vec<Message> = []
+    let t = from
+    while t <= from + s {
+        p.simulate(t)
+        for m in p.arrivals(who) { if !(m is .Level { .. }) { r.push(m.clone()) } }
+        t += 0.04
+    }
+    r
+}
+
+priv fn simulate(text: str, fault: Fault) -> Request { .Simulate { text: text.clone(), silence_s: 1.2, wait_s: 8.0, fault: fault } }
+
+test "simulation: the text arrives raw, then reread, then final" {
+    let p = Outlet.new()
+    // The engine is taken: it does not matter.
+    p.request(7, simulate("Mets Fargo, vite !", .Idle), true)
+    assert !p.active()
+    let r = p.play(7, 100.0, 10.0)
+    assert r[0..5] == [
+        Message.Listening { ready: true }
+        Message.Speech
+        Message.Text { stable: "", tentative: "mets" }
+        Message.Text { stable: "", tentative: "mets fargo" }
+        Message.Text { stable: "Mets Fargo,", tentative: "" }
+    ]
+    assert r[5] == Message.Text { stable: "Mets Fargo,", tentative: " vite" }
+    assert r[r.len() - 2] == Message.Finalizing
+    assert r[r.len() - 1] is .Final { text, .. } && text == "Mets Fargo, vite !"
+    assert p.simulations.is_empty()
+}
+
+test "simulation: stopped, cancelled, abandoned" {
+    let p = Outlet.new()
+    p.request(1, simulate("un deux trois quatre", .Idle), false)
+    let _ = p.play(1, 0.0, 1.2)
+    // One at a time per client; its own goes on.
+    p.request(1, FAST, false)
+    assert p.arrivals(1) == [Message.Error { code: "occupe", message: "Une dictée est déjà en cours", end: false }]
+    p.request(1, .Stop, false)
+    let r = p.play(1, 1.2, 1.0)
+    assert r[r.len() - 1] is .Final { text, .. } && text == "un deux"
+    p.request(1, simulate("un", .Idle), false)
+    p.request(1, .Cancel, false)
+    assert p.effects == [Effect.Say { client: 1, m: .Cancelled }]
+    p.effects.clear()
+    p.request(1, simulate("un", .Idle), false)
+    p.request(1, .Left, false)
+    assert p.play(1, 5.0, 5.0).is_empty()
+}
+
+test "simulation: nobody speaks, and faults" {
+    let p = Outlet.new()
+    p.request(1, simulate("", .Idle), false)
+    assert p.play(1, 0.0, 7.9) == [Message.Listening { ready: true }]
+    let r = p.play(1, 7.9, 1.0)
+    assert r[r.len() - 1] is .Final { text, .. } && text == ""
+    p.request(1, simulate("un", .Busy), false)
+    assert p.arrivals(1) == [Message.Error { code: "occupe", message: "Une dictée est déjà en cours", end: true }]
+    p.request(1, simulate("", .Engine), false)
+    assert p.play(1, 0.0, 1.0) == [simulated_fault()]
+    p.request(1, simulate("un", .Engine), false)
+    let r = p.play(1, 0.0, 5.0)
+    assert r[r.len() - 1] == simulated_fault()
+    assert !r.contains(.Finalizing)
+}
+
+test "audio: only the end of the dictation that asked for it allows a copy, even without words" {
+    let p = Outlet.new()
+    let audio = Request.Start { record: true, silence_s: 0.0, wait_s: 0.0 }
+    p.request(1, audio, false)
+    let old = p.dictation
+    p.request(1, .Cancel, false)
+    p.request(2, FAST, false)
+    p.effects.clear()
+    p.engine(yada.contracts.Reply { dictation: old, e: .Stopped { text: "", duration_s: 1.0 } }, true)
+    p.said(.Stopped { text: "", duration_s: 1.0 })
+    assert p.effects == [Effect.Say { client: 2, m: .Final { text: "", duration_s: 1.0 } }]
+    p.request(1, audio, false)
+    p.effects.clear()
+    p.said(.Stopped { text: "", duration_s: 1.0 })
+    assert p.effects == [
+        Effect.Record { dictation: p.dictation }
+        Effect.Say { client: 1, m: .Final { text: "", duration_s: 1.0 } }
+    ]
+}

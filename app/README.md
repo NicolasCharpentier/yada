@@ -1,0 +1,162 @@
+# The Yada app
+
+Written in [Blood](https://github.com/anomalyco/blood) **v0.0.23** (pre-alpha). Identifier `dev.yada.app`,
+shortcut Cmd+D, data in `~/Library/Application Support/yada/`, log in `~/Library/Logs/yada.log`.
+
+- Dictate from another app of this Mac, or simulate a dictation: [OUTLET.md](OUTLET.md).
+- Traps of the language, drawing, performance: [NOTES-BLOOD.md](NOTES-BLOOD.md).
+- What only a human can check: [MANUAL-TEST.md](MANUAL-TEST.md).
+
+## Running
+
+```sh
+cd app                              # or ./run-app.sh from the root
+./run-app.sh                        # builds, signs, replaces the running instance, launches
+./run-app.sh --shortcut cmd+shift+e # options go to the app
+YADA_NO_LAUNCH=1 ./run-app.sh       # builds and signs, stops and launches nothing
+```
+
+The first build takes about 30 s for `transcribe.cpp`; later ones about 3 s. Permissions follow the
+identifier and the "Yada Dev" certificate (`scripts/setup-signing.sh`), so they survive rebuilds.
+
+### Install Blood
+
+```sh
+git clone --depth 1 --branch v0.0.23 https://github.com/anomalyco/blood.git
+less blood/tools/install/install.sh   # installs into ~/.blood; do not let it touch your shell
+export PATH="$HOME/.blood/bin:$PATH"  # run-app.sh does it by itself
+```
+
+`package.blood` pins `toolchain: "0.0.23"`, and `package.lock` the commits of `pkg/ui`.
+
+## Working
+
+All these commands start from `app/`, with Blood in the `PATH`.
+
+| What | Command |
+|---|---|
+| Check types | `blood check` |
+| Build | `blood build -o build/yada` |
+| Test | `blood test` |
+| Capture one state | `./build/yada --capture --theme gallium --state editing --output captures` |
+| Capture a whole theme, light and dark | `./build/yada --capture --theme gallium` |
+| Look for animation jumps (numbers) | `./build/yada --capture --numbers --state all,proofs` |
+| Look for animation jumps (pixels) | `./build/yada --capture --continuity --light --theme gallium --state corrections` |
+| Film (frames from 1 s) | `… --state sending --at 1 --frames 30 --interval 0.033` |
+| **Showcase**: every window of a theme, live | `./build/yada --showcase` (or `../showcase.sh`, which builds first) |
+| Showcase as one image, no window | `./build/yada --showcase --output showcase.png` |
+| Contact sheet | `COLS=4 WIDTH=420 python3 scripts/contact-sheet.py sheet.png captures/*.png` |
+| Checks in a real window | `./build/yada --checks` |
+| Smoothness, without a window | `scripts/smoothness.sh` |
+| Smoothness on screen | `scripts/smoothness.sh --screen` |
+| Transcribe a WAV | `./build/yada --transcribe tests/audio/two-sentences-stop.wav` |
+| Outlet, end to end, on a WAV | `node scripts/outlet-trial.mjs` |
+| Dictation, end to end, in the signed bundle, nothing displayed | `scripts/bundle-trial.sh` |
+| Caret, paste, menu and permissions, simulated | `src/system/trials/run.sh` |
+
+- **`proofs`** stands for the scenes where gestures interrupt each other (a burst of corrections, resuming
+  right after editing, an early cancellation…). Each one can be captured by name.
+- **`blood test` checks the animations** (`src/core/continuity_tests.blood`): no jump of place (1.5 pt) or
+  opacity (12%) at 60 and 120 frames/s, and the same frame whatever the rate. It does not compile the
+  shaders: `--capture` does, and returns 1 if one fails or if a state is missing.
+- `--states` lists the states; `--transparent` removes the fake desktop.
+- `--demo` plays every state in the real window; `--fake` is the real app with a fake engine and a fake
+  system: nothing is listened to or pasted.
+- `--reload` recompiles a shader as soon as its `.metal` is saved. From `app/`, the binary in `build/`
+  reads `src/` directly.
+- `YADA_GPU=1` prints the GPU time of each frame, with the phase and its age.
+- `--checks` returns 0 (all proven), 1 (failure) or 2 (screen locked: keyboard not verifiable). It takes
+  the keyboard for a second and a half; its text stays in our app.
+
+## Architecture
+
+```
+ shortcut, menu, permissions ──┐                      ┌─> system: copy, paste, history
+ (native/*.m)                  │                      │
+ engine (its own thread) ──────┼─> session.blood ─────┼─> engine: start, stop, cancel
+ (channel + wakeup pipe)       │   (pure, tested)     │
+ keys, mouse (Blood) ──────────┘        │             └─> panel: take or give back the keyboard
+                                        v
+                          State ─> theme ─> Canvas ─> native/canvas.m (Metal) ─> window or PNG
+```
+
+- **A single loop** (`src/app.blood`), on the main thread. Nothing blocks there.
+- **`Session` is pure**: it receives dated events and returns `Order`s. Every behavior (Enter, Escape,
+  resuming, pasting on impact) is tested there without a window.
+- **A theme is a function of `State`**: same state, same frame. No hidden memory in a theme; springs are
+  computed from the dates in `State`. That is what makes captures faithful.
+- **The canvas** bypasses `pkg/ui` for drawing: a list of operations, replayed in Metal after Blood's
+  render. The window covers the screen, but only the drawn area costs anything.
+- An `OverlayHud` window, transparent and without focus. The same panel gets the keyboard for editing,
+  without activating the app. The mouse goes through everywhere outside `Zones.panel`.
+
+### Loading
+
+The engine's shaders are prepared at launch; the models load at the first shortcut and unload after
+5 minutes. The log dates each step (mic, shaders, models, first text), without any dictated text. Nothing
+waits in silence:
+
+- over 0.25 s: "Chargement… tu peux déjà parler", until the preview is ready;
+- preview ready: dictation works, without waiting for the final model;
+- 5 s without sound from the mic, or 15 s without a preview: an error says so, and goes away if everything
+  ends up arriving;
+- voice heard (0.12 s): the panel opens, so the first word finds it ready;
+- dictation stopped and final model still missing after 8 s: the preview's text is enough;
+- Escape cancels during a load or an error. It is then a global shortcut, given back right after.
+
+## Where things are
+
+| Folder | Content |
+|---|---|
+| `src/core/` | `session` (behaviors), `state` (what a theme sees), `words` (layout), `contracts`, `scenes` (capture states) |
+| `src/engine/` | mic, preview, segments, speculation, end words, numbers; `native/{engine.c,mic.m}` |
+| `src/outlet/` | the dictation offered to other apps; `native/outlet.m` |
+| `src/system/` | menu, permissions, caret, paste, history; `native/{menu,permissions,insertion,caret}.m` |
+| `src/themes/` | one folder per theme: `gallium` (the only one offered), and `base`, the minimal example |
+| `src/canvas.*`, `native/canvas.m` | the drawing engine |
+
+Each dictation has a number: a late reply from the engine to a cancelled dictation is ignored.
+A new `.m` file must be declared in `package.blood`.
+
+## Showcase
+
+`src/showcase.blood`. ← → changes theme, ↑ ↓ or the wheel scrolls, Space replays everything, N toggles light
+and dark, Escape closes. A saved shader recompiles without closing it; Blood code needs a relaunch. A theme
+added to the registry appears there by itself. Each scene is placed by `Canvas.framing`, which gives it its
+own coordinates: the theme believes it draws on a small screen. The settings come from `Theme.draw_config`,
+with the sample values of `src/core/config.blood`: they are a drawing, not a working menu yet.
+
+## Writing a theme
+
+```blood
+pub fn layout() -> yada.contracts.Layout                        // typefaces, column, line spacing
+pub fn cadence() -> yada.contracts.Cadence                      // durations of sending, copying…
+pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas)     // the overlay, every state
+pub fn zones(e: yada.state.State) -> yada.contracts.Zones       // what catches the mouse
+pub fn draw_permissions(e, mut t)                               // first launch
+pub fn permissions_zones(e) -> yada.contracts.PermissionsZones
+pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets, optional
+```
+
+Copy `src/themes/base/` (150 lines and one shader) to `src/themes/<id>/`, then add one line per function in
+`registry.blood`. `--theme`, the captures, the showcase and the tests see it by themselves; the menu does if
+it is in `selectable()`. To have its animations checked for jumps, add what matters in its shaders to
+`magnitudes()` in `src/core/continuity.blood`. `src/core/drawing.blood` provides the dictation and the
+editing field ready to use; nothing forces you to.
+
+## Measuring
+
+Quiet machine, screen unlocked, nothing else on the GPU.
+
+`scripts/smoothness.sh --screen` plays the demo and records when each frame reaches the screen, without
+taking the keyboard. Target: 95% of the intervals under 1.2 periods, less than 1% of missed frames, no frame
+when idle. Returns 0 (met) or 1 (missed, or screen off or locked: the report says so). Without `--screen`,
+only the computation of the frames is measured.
+
+- `DURATION=8` shortens it; `YADA_SMOOTHNESS_DETAIL=1` lists the late frames; `YADA_SMOOTHNESS_CSV=f.csv`
+  keeps everything, to be read with `python3 scripts/smoothness-csv.py f.csv`.
+- `YADA_SMOOTHNESS=1` reports on each dictation in the normal app.
+
+A GPU spike belongs to the theme only if it comes back at the same instant of the same phase, every time.
+
+Not measured: a 120 Hz screen, and a dictation from the microphone in the app itself.
