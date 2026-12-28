@@ -1,17 +1,21 @@
 /// The "engraved" settings: the cooled dictation panel, where each setting is a line. The focus is an ingot
-/// of polished metal that slides from line to line; it breathes while it waits for a shortcut.
+/// of polished metal that slides from line to line; it breathes while it waits for a shortcut. Under
+/// the panel, a drop of the same metal ripples with every move.
 namespace yada.themes.gallium.settings
 
 const HALF_W: f32 = 210.0
 const HEAD: f32 = 62.0
 const LINE: f32 = 44.0
-const FOOT: f32 = 66.0
+const FOOT: f32 = 14.0
+/// Room under the panel for the drop, and its center in it.
+const BELOW: f32 = 74.0
+const DROP: f32 = 44.0
 const PAD: f32 = 26.0
 /// Inset of the ingot within the panel.
 const EDGE: f32 = 12.0
 const ENTRY: f32 = 0.16
 const OUTPUT: f32 = 0.12
-/// Cross-fade of a value or a hint.
+/// Cross-fade of a value.
 const FADE: f32 = 0.24
 
 priv fn avenir(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { family: "Avenir Next", size: size, weight: weight } }
@@ -38,9 +42,23 @@ const ESC: str = "esc"
 /// Space on each side of an option.
 const OPTION_PAD: f32 = 11.0
 
+/// Width of an arrow, and the longest name between them.
+const ARROW: f32 = 24.0
+const NAME_MAX: f32 = 236.0
+
+/// `s`, cut with an ellipsis if it is wider than `NAME_MAX`.
+priv fn fitted(s: str) -> str needs { yada.canvas.Native } {
+    if yada.canvas.measure(s, option()) <= NAME_MAX { return s.clone() }
+    let end = yada.canvas.byte_at(s, option(), NAME_MAX - 12.0)
+    "${s[0..std.text.floor_char_boundary(s, end)].trim_end()}…"
+}
+
+/// Of the name shown by a compact line.
+priv fn value_width(l: yada.state.Line) -> f32 needs { yada.canvas.Native } { std.f32.round(yada.canvas.measure(fitted(l.options[l.chosen]), option())) }
+
 pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     let h = HEAD + LINE * e.settings.lines.len().to_f32() + FOOT
-    let c = yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max((e.h - h) * 0.42, 12.0)), l: 2.0 * HALF_W, h: h }
+    let c = yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max((e.h - h - BELOW) * 0.45, 12.0)), l: 2.0 * HALF_W, h: h }
     let lc = yada.canvas.measure(CLOSE, small()) + yada.canvas.measure(ESC, avenir(11.0, 500.0)) + 6.0
     let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - PAD - lc - 10.0, y: c.y + 19.0, l: lc + 20.0, h: 28.0 } }
     for i in 0..e.settings.lines.len() {
@@ -48,6 +66,15 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
         let o: Vec<yada.canvas.Rect> = []
         // From right to left; the pill of the last one leaves the same margin as above and below.
         let x = r.x + r.l - 7.0
+        if e.settings.lines[i].compact {
+            // The left arrow goes back; the name and the right arrow go forward.
+            let l = value_width(e.settings.lines[i])
+            o.push(yada.canvas.Rect { x: x - l - 2.0 * ARROW, y: r.y + 7.0, l: ARROW, h: LINE - 14.0 })
+            o.push(yada.canvas.Rect { x: x - l - ARROW, y: r.y + 7.0, l: l + ARROW, h: LINE - 14.0 })
+            z.lines.push(r)
+            z.options.push(move o)
+            continue
+        }
         let n = e.settings.lines[i].options.len()
         for k in 0..n {
             let l = std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD)
@@ -78,6 +105,20 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
     if o <= 0.0 { return }
     let y = r.y + (LINE - 22.0) * 0.5
     engrave(mut t, l.name, r.x + PAD - EDGE, y, bold(), 22.0, 1.0, o, ink)
+    if l.compact {
+        let next = options[1]
+        for m in l.values {
+            let s = fitted(m.text)
+            engrave(mut t, s, yada.words.half(next.x + next.l - ARROW - yada.canvas.measure(s, option())), next.y + (next.h - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink)
+        }
+        // The left arrow follows the length of the name: it fades with it rather than jump.
+        engrave(mut t, "›", next.x + next.l - 16.0, next.y + (next.h - 22.0) * 0.5 - 1.0, bold(), 22.0, 1.0, o * (0.7 + 0.3 * hover(e, next)), ink)
+        for m in l.values {
+            let x = next.x + next.l - ARROW - yada.canvas.measure(fitted(m.text), option()) - 15.0
+            engrave(mut t, "‹", yada.words.half(x), next.y + (next.h - 22.0) * 0.5 - 1.0, bold(), 22.0, 1.0, o * (0.7 + 0.3 * hover(e, options[0])) * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink)
+        }
+        return
+    }
     let right = r.x + r.l - PAD + EDGE
     for m in l.values { engrave(mut t, m.text, yada.words.half(right - yada.canvas.measure(m.text, bold())), y, bold(), 22.0, value, o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
     for k in 0..options.len() {
@@ -96,11 +137,10 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     let a = yada.curves.gentle(0.0, ENTRY, (e.t - s.opened_at).to_f32())
     if s.closed_at.is_some() { a *= 1.0 - yada.curves.gentle(0.0, OUTPUT, e.from(s.closed_at)) }
     if a <= 0.0 { return }
-    if a < 1.0 { t.group(c.margin(50.0)) }
+    if a < 1.0 { t.group(yada.canvas.Rect { h: c.h + BELOW, ..c }.margin(50.0)) }
     let g = c.x + PAD
     metal(mut t, c.x + HALF_W, c.y + c.h * 0.5, HALF_W, c.h * 0.5, 1.0, 0.0, n)
-    metal(mut t, g + 14.0, c.y + 33.0, 13.0, 12.0, 0.0, 0.0, n)
-    engrave(mut t, "Réglages", g + 38.0, c.y + 21.0, avenir(17.0, 600.0), 24.0, 1.0, 1.0, n)
+    engrave(mut t, "Réglages", g, c.y + 21.0, avenir(17.0, 600.0), 24.0, 1.0, 1.0, n)
     let hc = hover(e, z.close)
     pill(mut t, z.close, n, 0.10 * hc)
     engrave(mut t, CLOSE, z.close.x + 10.0, z.close.y + 4.0, small(), 20.0, 1.0, 0.75 + 0.25 * hc, n)
@@ -118,15 +158,9 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
         line(e, mut t, s.lines[i], z.lines[i], z.options[i], n, 1.0 - k, 0.35)
         line(e, mut t, s.lines[i], z.lines[i], z.options[i], 1.0 - n, k, 1.0)
     }
-    let p = avenir(13.0, 500.0)
-    let top = c.y + HEAD + LINE * s.lines.len().to_f32() + 14.0
-    for m in s.hints {
-        let cut = yada.canvas.cut_text(m.text, p, c.l - 2.0 * PAD)
-        let o = m.presence(e.t, 0.0, FADE, if m.error { FADE } else { 2.0 * FADE })
-        for i in 0..cut.len() {
-            let end = if i + 1 < cut.len() { cut[i + 1].to_u64() } else { m.text.len() }
-            engrave(mut t, m.text[cut[i].to_u64()..end].trim(), g, top + i.to_f32() * 18.0, p, 18.0, if m.error { 1.0 } else { 0.5 }, o, n)
-        }
-    }
+    // Still when nothing moves: its time is that of the gestures.
+    let ripple = 1.3 * s.place.x + 0.8 * s.capture.x * std.f32.sin((e.t - s.opened_at).to_f32() * 1.9)
+    for l in s.lines { for i in 0..l.marks.len() { ripple += 0.7 * i.to_f32() * l.marks[i].x } }
+    metal(mut t, c.x + HALF_W, c.y + c.h + DROP, 22.0, 20.0, 0.0, ripple, n)
     if a < 1.0 { t.finish_group(a) }
 }

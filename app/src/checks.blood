@@ -69,6 +69,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         p.a = t + 0.8
     } else if p.stage == 6 {
         p.say("settings open, on ${s.shortcut}", e.view is .Settings && e.settings.value(0) == s.shortcut)
+        p.say("microphone shown: ${e.settings.value(1)}, among ${s.inputs.all.len()}", e.settings.value(1).starts_with(if s.input.id.is_empty() { "Automatique" } else { s.input.name.clone() }))
         if yada.bridge.Panel.has_keyboard(host) == 0 && yada.bridge.Panel.locked() != 0 {
             p.ignores += 1
             yada.bridge.log("UNVERIFIABLE choosing a shortcut: the screen is locked, macOS keeps the keyboard")
@@ -112,7 +113,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
 
 /// Clicks on a choice of the appearance.
 priv fn Checks.click(p: Checks, s: yada.session.Session, host: u64, k: u64) needs { yada.bridge.Panel, yada.canvas.Native } {
-    let z = yada.themes.FALLBACK.settings_zones(s.state).options[1][k]
+    let z = yada.themes.FALLBACK.settings_zones(s.state).options[2][k]
     yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
 }
 

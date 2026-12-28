@@ -38,10 +38,12 @@ pub struct Settings {
     pub focus: u64 = 0
     /// The focus, continuous, in lines.
     pub place: yada.curves.Spring = yada.curves.Spring {}
-    /// What to do, what went wrong. One sentence; those fading out are still there.
-    pub hints: Vec<Message> = []
     /// Waiting for a combination: the keys held show up as the value.
     pub capturing: bool = false
+    /// The last combination was refused: its line says why until all keys are up and others are pressed.
+    pub refused: bool = false
+    /// A line shows a message instead of its value, until this time.
+    pub message_until: Option<f64> = .None
     /// The same, continuous.
     pub capture: yada.curves.Spring = yada.curves.Spring {}
     pub opened_at: f64 = 0.0
@@ -56,6 +58,8 @@ pub struct Line {
     pub values: Vec<Message> = []
     pub options: Vec<str> = []
     pub chosen: u64 = 0
+    /// Too many options, or too long: only the chosen one shows, in `values`, between two arrows.
+    pub compact: bool = false
     /// How much each option is the chosen one, `0..1`, continuous.
     pub marks: Vec<yada.curves.Spring> = []
 }
@@ -82,31 +86,33 @@ priv fn current(v: Vec<Message>) -> str {
     ""
 }
 
+pub fn Line.compact(name: str, options: Vec<str>, chosen: u64) -> Line {
+    let l = Line.free(name, options[chosen])
+    l.options = options.clone()
+    l.chosen = chosen
+    l.compact = true
+    l
+}
+
 /// All is there from the first frame.
-pub fn Settings.open(move lines: Vec<Line>, hint: str, t: f64) -> Settings {
+pub fn Settings.open(move lines: Vec<Line>, t: f64) -> Settings {
     let s = Settings { lines: move lines, opened_at: t }
     s.capture.align(0.0, t)
     s.place.align(0.0, t)
     for i in 0..s.lines.len() { for k in 0..s.lines[i].marks.len() { s.lines[i].marks[k].t = t } }
-    s.hints.push(Message { text: hint.clone(), error: false, a: t - 1.0 })
     s
 }
-
-pub fn Settings.say(mut s: Settings, hint: str, error: bool, t: f64) { replace(mut s.hints, hint, error, t) }
 
 /// Free value of the line `i`.
 pub fn Settings.write(mut s: Settings, i: u64, value: str, t: f64) { replace(mut s.lines[i].values, value, false, t) }
 
 pub fn Settings.value(s: Settings, i: u64) -> str { current(s.lines[i].values) }
 
-pub fn Settings.hint(s: Settings) -> str { current(s.hints) }
-
 priv fn Settings.advance(mut s: Settings, t: f64) {
     s.capture.advance(t, 0.3, 1.0)
     s.capture.target = if s.capturing { 1.0 } else { 0.0 }
     s.place.advance(t, 0.3, 0.86)
     s.place.target = s.focus.to_f32()
-    s.hints.retain { m => t - (m.end ?? t) < 1.0 }
     for i in 0..s.lines.len() {
         s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 }
         for k in 0..s.lines[i].marks.len() {
@@ -119,7 +125,6 @@ priv fn Settings.advance(mut s: Settings, t: f64) {
 priv fn Settings.animated(s: Settings, t: f64) -> bool {
     // Waiting for keys, the line breathes.
     if s.capturing || s.capture.animated() || s.place.animated() || s.closed_at.is_some() || t - s.opened_at < 0.5 { return true }
-    for m in s.hints { if t - m.a < 0.5 { return true } }
     for l in s.lines {
         for m in l.values { if t - m.a < 0.5 { return true } }
         for m in l.marks { if m.animated() { return true } }

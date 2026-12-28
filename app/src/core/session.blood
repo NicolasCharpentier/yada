@@ -20,6 +20,8 @@ pub enum Order {
     Capture { is_active: bool }
     /// Then call `Session.shortcut_set` back.
     SetShortcut { combination: str }
+    /// Listen to this microphone; an empty identifier: like macOS.
+    SetInput { input: yada.contracts.Input }
     SetAppearance { a: yada.contracts.Appearance }
     /// Grab Escape for "cancel", or give it back to the target app.
     Escape { is_active: bool }
@@ -69,6 +71,9 @@ pub struct Session {
     pub app: str = ""
     /// The dictation shortcut, as the user reads it: "⌘D".
     pub shortcut: str = ""
+    /// Microphones plugged in, and the chosen one (empty: like macOS).
+    pub inputs: yada.contracts.Inputs = yada.contracts.Inputs {}
+    pub input: yada.contracts.Input = yada.contracts.Input {}
     pub appearance: yada.contracts.Appearance = .System
     pub orders: Vec<Order> = []
     /// Number of the current dictation; replies for the others are ignored.
@@ -295,6 +300,12 @@ pub fn Session.advance(mut s: Session, t: f64, r: Setting) needs { yada.canvas.N
             s.act(.Close, t)
         }
     }
+    if s.state.view is .Settings && s.state.settings.message_until.is_some() && t >= (s.state.settings.message_until ?? t) {
+        s.state.settings.message_until = .None
+        s.state.settings.refused = false
+        let now = if s.state.settings.capturing { TYPE_IT.clone() } else { s.shortcut.clone() }
+        s.state.settings.write(SHORTCUT, now, t)
+    }
     if s.state.view is .Settings { if s.state.settings.closed_at is .Some(f) { if t - f > 0.25 { s.close(t) } } }
 }
 
@@ -442,23 +453,46 @@ priv fn Session.act(mut s: Session, a: yada.contracts.PermissionAction, t: f64) 
 
 /// The lines, in order.
 const SHORTCUT: u64 = 0
-const APPEARANCE: u64 = 1
+const INPUT: u64 = 1
+const APPEARANCE: u64 = 2
 
+/// What the shortcut line says in place of the shortcut.
 const TYPE_IT: str = "Tape ton raccourci"
-const HOW_TO_TYPE: str = "Tiens les touches, puis relâche. Échap pour annuler."
-const LOST: str = "Une autre app a réagi à cette combinaison. Clique sur la ligne pour en essayer une autre."
+const LOST: str = "Pris par une autre app"
+/// A message leaves the line after this long.
+const MESSAGE_S: f64 = 3.0
 
-/// What the focused line is for.
-priv fn Session.help(s: Session) -> str {
-    if s.state.settings.focus == APPEARANCE {
-        return match s.appearance {
-            .System => "Clair ou sombre, comme macOS."
-            .Light => "Toujours clair, même si macOS est en sombre."
-            .Dark => "Toujours sombre, même si macOS est en clair."
-        }
+/// Like macOS, then every microphone; the chosen one stays even unplugged. Returns them and the chosen rank.
+priv fn Session.input_choices(s: Session) -> (Vec<yada.contracts.Input>, u64) {
+    let o: Vec<yada.contracts.Input> = [yada.contracts.Input { id: "", name: if s.inputs.automatic.is_empty() { "Automatique" } else { "Automatique · ${s.inputs.automatic}" } }]
+    let rank: u64 = 0
+    for x in s.inputs.all {
+        if x.id == s.input.id { rank = o.len() }
+        o.push(x.clone())
     }
-    let back = if s.shortcut == yada.shortcut.FALLBACK_LABEL { "" } else { " ⌫ pour revenir à ${yada.shortcut.FALLBACK_LABEL}." }
-    "Commence et arrête la dictée. Entrée ou clic pour changer.$back"
+    if rank == 0 && !s.input.id.is_empty() {
+        rank = o.len()
+        o.push(yada.contracts.Input { id: s.input.id.clone(), name: "${s.input.name} (débranché)" })
+    }
+    (o, rank)
+}
+
+/// Current list of microphones; to be called again while the settings are open.
+pub fn Session.set_inputs(mut s: Session, inputs: yada.contracts.Inputs, t: f64) {
+    if s.inputs == inputs { return }
+    s.inputs = inputs.clone()
+    s.show_input(t)
+}
+
+priv fn Session.show_input(mut s: Session, t: f64) {
+    if !(s.state.view is .Settings) { return }
+    let (all, rank) = s.input_choices()
+    let names: Vec<str> = []
+    for x in all { names.push(x.name.clone()) }
+    let now = names[rank].clone()
+    s.state.settings.lines[INPUT].options = move names
+    s.state.settings.lines[INPUT].chosen = rank
+    s.state.settings.write(INPUT, now, t)
 }
 
 pub fn Session.show_settings(mut s: Session, t: f64) {
@@ -468,9 +502,10 @@ pub fn Session.show_settings(mut s: Session, t: f64) {
         .Light => 1
         .Dark => 2
     }
-    s.state.settings = yada.state.Settings {}
-    let help = s.help()
-    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.choice("Apparence", ["Automatique", "Clair", "Sombre"], look)], help, t)
+    let (inputs, input) = s.input_choices()
+    let names: Vec<str> = []
+    for x in inputs { names.push(x.name.clone()) }
+    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.compact("Micro", names, input), yada.state.Line.choice("Apparence", ["Automatique", "Clair", "Sombre"], look)], t)
     s.state.view = .Settings
     s.state.appeared_at = t
     s.state.t = t
@@ -487,32 +522,40 @@ priv fn Session.stop_capture(mut s: Session) {
 priv fn Session.give_up(mut s: Session, t: f64) {
     if !s.state.settings.capturing { return }
     s.stop_capture()
+    s.state.settings.message_until = .None
     let now = s.shortcut.clone()
     s.state.settings.write(SHORTCUT, now, t)
-    s.state.settings.say(s.help(), false, t)
 }
 
 priv fn Session.focus_on(mut s: Session, i: u64, t: f64) {
     if s.state.settings.focus == i { return }
     s.give_up(t)
     s.state.settings.focus = i
-    s.state.settings.say(s.help(), false, t)
 }
 
 /// Takes the option `k` of the focused line. It applies at once.
 priv fn Session.choose(mut s: Session, k: u64, t: f64) {
     let i = s.state.settings.focus
     if s.state.settings.lines[i].chosen == k || k >= s.state.settings.lines[i].options.len() { return }
+    if i == INPUT {
+        let (all, _) = s.input_choices()
+        s.input = all[k].clone()
+        // The name is only for a chosen one, once unplugged.
+        if s.input.id.is_empty() { s.input.name = "" }
+        s.sort_out(.SetInput { input: s.input.clone() })
+        s.show_input(t)
+        return
+    }
     s.state.settings.lines[i].chosen = k
     s.appearance = if k == 1 { .Light } else if k == 2 { .Dark } else { .System }
     s.sort_out(.SetAppearance { a: s.appearance })
-    s.state.settings.say(s.help(), false, t)
 }
 
 priv fn Session.type_shortcut(mut s: Session, t: f64) {
     s.state.settings.capturing = true
     s.state.settings.write(SHORTCUT, TYPE_IT, t)
-    s.state.settings.say(HOW_TO_TYPE, false, t)
+    s.state.settings.refused = false
+    s.state.settings.message_until = .None
     s.sort_out(.Capture { is_active: true })
 }
 
@@ -527,6 +570,7 @@ priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f6
         .Up => if i > 0 { s.focus_on(i - 1, t) }
         .Down => if i + 1 < n { s.focus_on(i + 1, t) }
         .Tab => s.focus_on(if mods.shift { (i + n - 1) % n } else { (i + 1) % n }, t)
+        .Left | .Right if s.state.settings.lines[i].compact => s.choose((chosen + (if key is .Left { options - 1 } else { 1 })) % options, t)
         .Left => if options > 0 && chosen > 0 { s.choose(chosen - 1, t) }
         .Right => if chosen + 1 < options { s.choose(chosen + 1, t) }
         .Enter | .Space => if i == SHORTCUT { s.type_shortcut(t) } else { s.choose((chosen + 1) % options, t) }
@@ -549,7 +593,9 @@ priv fn Session.settings_click(mut s: Session, x: f32, y: f32, z: yada.contracts
         s.focus_on(i, t)
         // A second click on the shortcut gives up.
         if i == SHORTCUT { if s.state.settings.capturing { s.give_up(t) } else { s.type_shortcut(t) } }
-        for k in 0..z.options[i].len() { if z.options[i][k].holds(x, y) { s.choose(k, t) } }
+        let l = s.state.settings.lines[i].clone()
+        let n = l.options.len()
+        for k in 0..z.options[i].len() { if z.options[i][k].holds(x, y) { s.choose(if !l.compact { k } else if k == 0 { (l.chosen + n - 1) % n } else { (l.chosen + 1) % n }, t) } }
         return
     }
 }
@@ -563,13 +609,22 @@ pub fn Session.captured(mut s: Session, combination: str, label: str, whole: boo
         return
     }
     if !whole {
+        // The refusal stays readable while the fingers leave the keys.
+        if s.state.settings.refused {
+            if label.is_empty() { s.state.settings.refused = false }
+            return
+        }
+        // Nothing held, but a refusal to read: it stays until the next key.
+        if label.is_empty() && s.state.settings.value(SHORTCUT) != TYPE_IT && s.state.settings.message_until.is_some() { return }
+        s.state.settings.message_until = .None
         s.state.settings.write(SHORTCUT, if label.is_empty() { TYPE_IT.clone() } else { label.clone() }, t)
         return
     }
     let problem = yada.shortcut.problem(combination, label)
     if !problem.is_empty() {
-        s.state.settings.write(SHORTCUT, TYPE_IT, t)
-        s.state.settings.say(problem, true, t)
+        s.state.settings.write(SHORTCUT, problem, t)
+        s.state.settings.refused = true
+        s.state.settings.message_until = .Some(t + MESSAGE_S)
         return
     }
     s.stop_capture()
@@ -580,13 +635,14 @@ pub fn Session.captured(mut s: Session, combination: str, label: str, whole: boo
 pub fn Session.capture_lost(mut s: Session, t: f64) {
     if !s.state.settings.capturing { return }
     s.give_up(t)
-    s.state.settings.say(LOST, true, t)
+    s.state.settings.write(SHORTCUT, LOST, t)
+    s.state.settings.message_until = .Some(t + MESSAGE_S)
 }
 
 /// Reply to `Order.SetShortcut`: the shortcut now in place, and why the wanted one is not.
 pub fn Session.shortcut_set(mut s: Session, label: str, error: str, t: f64) {
     s.shortcut = label.clone()
     if !(s.state.view is .Settings) { return }
-    s.state.settings.write(SHORTCUT, label, t)
-    s.state.settings.say(if error.is_empty() { "C'est retenu. Appuie sur $label pour dicter." } else { error.clone() }, !error.is_empty(), t)
+    s.state.settings.write(SHORTCUT, if error.is_empty() { label.clone() } else { error.clone() }, t)
+    s.state.settings.message_until = if error.is_empty() { .None } else { .Some(t + MESSAGE_S) }
 }

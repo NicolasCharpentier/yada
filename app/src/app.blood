@@ -177,7 +177,7 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
             .Escape { is_active } => yada.system.Native.escape(if is_active { 1 } else { 0 })
             .RequestMic => yada.contracts.System.request_mic()
             .RequestAccessibility => yada.contracts.System.request_accessibility()
-            .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } if demo => {}
+            .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } | .SetInput { .. } if demo => {}
             .Capture { is_active } => {
                 yada.contracts.System.capture(is_active)
                 if !is_active { let _ = yada.contracts.System.shortcut(v.shortcut) }
@@ -186,14 +186,21 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
                 v.preferences.set_look(a)
                 v.look_changed = true
                 yada.bridge.log("settings: appearance $a")
-                if !keep(v) { v.session.state.settings.say(NOT_KEPT, true, t) }
+                keep(mut v)
+            }
+            .SetInput { input } => {
+                yada.contracts.System.choose_input(input.id)
+                v.preferences.mic = input.id.clone()
+                v.preferences.mic_name = input.name.clone()
+                yada.bridge.log("settings: mic ${if input.id.is_empty() { "like macOS" } else { input.name.clone() }}")
+                keep(mut v)
             }
             .SetShortcut { combination } => {
                 let error = yada.contracts.System.shortcut(combination)
                 if error.is_empty() {
                     v.shortcut = combination.clone()
                     v.preferences.shortcut = if combination == yada.shortcut.FALLBACK { "" } else { combination.clone() }
-                    if !keep(v) { error = NOT_KEPT.clone() }
+                    keep(mut v)
                 } else { let _ = yada.contracts.System.shortcut(v.shortcut) }
                 yada.bridge.log("settings: shortcut ${v.shortcut}")
                 v.session.shortcut_set(yada.contracts.System.label(v.shortcut), error, t)
@@ -202,15 +209,12 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
     }
 }
 
-const NOT_KEPT: str = "Ça marche, mais je n'ai pas pu l'enregistrer : ce choix sera oublié en quittant Yada."
-
-/// Writes the preferences; false if the disk refuses.
-priv fn keep(v: LiveOne) -> bool needs { yada.bridge.Thread, std.sys.Fs } {
+/// Writes the preferences. If the disk refuses, the choice still applies, and the menu says it will be lost.
+priv fn keep(mut v: LiveOne) needs { yada.bridge.Thread, std.sys.Fs } {
     yada.preferences.store(v.preferences_path, v.preferences) catch { std.sys.IoError { .. } => {
         yada.bridge.log("settings: write failed")
-        return false
+        v.session.error = "réglages non enregistrés"
     } }
-    true
 }
 
 priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
@@ -264,6 +268,8 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
         birth: true
         headless: !o.trial.is_empty()
     }
+    yada.contracts.System.choose_input(v.preferences.mic)
+    v.session.input = yada.contracts.Input { id: v.preferences.mic.clone(), name: v.preferences.mic_name.clone() }
     v.session.appearance = v.preferences.look()
     v.session.shortcut = yada.contracts.System.label(o.shortcut)
     v.session.mic = yada.contracts.System.mic()
@@ -321,7 +327,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             prepare(v.theme, host, e, mut canvas)
             yada.engine.Native.interface_ready()
             if o.outlet != 0 { yada.outlet.Native.open(o.outlet, o.outlet_file) }
-            yada.bridge.log("ready · theme ${v.theme.id()} · ${o.shortcut} · mic ${v.session.mic} · accessibility ${v.session.accessibility} · appearance ${v.session.appearance}")
+            yada.bridge.log("ready · theme ${v.theme.id()} · ${o.shortcut} · mic ${v.session.mic} · accessibility ${v.session.accessibility} · appearance ${v.session.appearance} · input ${if v.session.input.id.is_empty() { "like macOS" } else { v.session.input.name.clone() }}")
             if o.welcome && (!v.session.accessibility || !(v.session.mic is .Granted)) { v.session.show_permissions(t) }
         }
 
@@ -337,6 +343,8 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             if o.dark is .Some(d) { dark = d }
             night_aim = if dark { 1.0 } else { 0.0 }
             if !o.demo { v.session.permissions(yada.contracts.System.mic(), yada.contracts.System.accessibility(), t) }
+            // A microphone plugged in or out shows up by itself.
+            if v.session.state.view is .Settings && !o.demo { v.session.set_inputs(yada.contracts.System.inputs(), t) }
             if o.reload { let _ = yada.canvas.Native.reload() }
         }
         let gap = night_aim - v.session.state.dark
@@ -368,7 +376,10 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 }
                 .CopyRecent { i } => if yada.contracts.System.last(i) is .Some(s) { let _ = yada.contracts.System.copy(s) }
                 .ShowPermissions => v.session.show_permissions(t)
-                .ShowSettings => v.session.show_settings(t)
+                .ShowSettings => {
+                    v.session.inputs = yada.contracts.System.inputs()
+                    v.session.show_settings(t)
+                }
                 .Captured { combination, whole } => v.session.captured(combination, yada.contracts.System.label(combination), whole, t)
                 .RequestAccessibility => yada.contracts.System.request_accessibility()
                 .Quit => { quit = true }

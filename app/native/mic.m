@@ -1,5 +1,5 @@
 // Microphone capture through CoreAudio (AudioQueue, 16 kHz float, mixed down to mono). Follows the
-// macOS default microphone and restarts if it goes silent.
+// chosen microphone, or the macOS default one while it is unplugged, and restarts if it goes silent.
 //
 // Everything that opens or closes an audio queue goes through the `worker` dispatch queue: closing
 // returns at once, and the next opening waits for the closing to finish.
@@ -73,6 +73,12 @@ static AudioObjectID default_mic(void) {
     UInt32 n = sizeof id;
     return AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &n, &id) ? kAudioObjectUnknown : id;
 }
+static NSString *text_of(AudioObjectID id, AudioObjectPropertySelector what) {
+    AudioObjectPropertyAddress a = {what, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    CFStringRef s = NULL;
+    UInt32 n = sizeof s;
+    return AudioObjectGetPropertyData(id, &a, 0, NULL, &n, &s) || !s ? @"" : CFBridgingRelease(s);
+}
 static UInt32 channels_of(AudioObjectID id) {
     AudioObjectPropertyAddress a = {kAudioDevicePropertyStreamConfiguration, kAudioObjectPropertyScopeInput, kAudioObjectPropertyElementMain};
     UInt32 n = 0, total = 0;
@@ -83,16 +89,77 @@ static UInt32 channels_of(AudioObjectID id) {
     return total;
 }
 
+// The microphone chosen in the settings, by its permanent identifier; nil: the default one.
+// Only touched from `worker`.
+static NSString *gChosen;
+static AudioObjectID chosen_mic(void) {
+    if (!gChosen) return kAudioObjectUnknown;
+    AudioObjectPropertyAddress a = {kAudioHardwarePropertyTranslateUIDToDevice, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+    AudioObjectID id = kAudioObjectUnknown;
+    UInt32 n = sizeof id;
+    CFStringRef uid = (__bridge CFStringRef)gChosen;
+    if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, sizeof uid, &uid, &n, &id)) return kAudioObjectUnknown;
+    return id != kAudioObjectUnknown && channels_of(id) ? id : kAudioObjectUnknown;
+}
+static AudioObjectID wanted_mic(void) {
+    AudioObjectID id = chosen_mic();
+    return id == kAudioObjectUnknown ? default_mic() : id;
+}
+// Empty: the default one. Applies at once, even during a dictation.
+void ym_mic_choose(const uint8_t *p, size_t n) {
+    NSString *s = n ? [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] : nil;
+    dispatch_async(worker(), ^{ gChosen = s; });
+}
+// One "identifier \t name" line per microphone, after a first line with the name of the default one.
+size_t ym_mic_list(uint8_t *o, size_t no) {
+    @autoreleasepool {
+        AudioObjectPropertyAddress a = {kAudioHardwarePropertyDevices, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+        UInt32 n = 0;
+        NSString *(^clean)(NSString *) = ^(NSString *s) { return [[s componentsSeparatedByCharactersInSet:NSCharacterSet.controlCharacterSet] componentsJoinedByString:@" "]; };
+        AudioObjectID d = default_mic();
+        NSMutableArray<NSString *> *l = [NSMutableArray arrayWithObject:d == kAudioObjectUnknown ? @"" : clean(text_of(d, kAudioObjectPropertyName))];
+        if (!AudioObjectGetPropertyDataSize(kAudioObjectSystemObject, &a, 0, NULL, &n) && n) {
+            NSMutableData *ids = [NSMutableData dataWithLength:n];
+            AudioObjectID *id = ids.mutableBytes;
+            if (AudioObjectGetPropertyData(kAudioObjectSystemObject, &a, 0, NULL, &n, id)) n = 0;
+            for (UInt32 i = 0; i < n / sizeof *id; i++) {
+                AudioObjectPropertyAddress h = {kAudioDevicePropertyIsHidden, kAudioObjectPropertyScopeGlobal, kAudioObjectPropertyElementMain};
+                UInt32 hidden = 0, t = sizeof hidden;
+                AudioObjectGetPropertyData(id[i], &h, 0, NULL, &t, &hidden);
+                NSString *uid = text_of(id[i], kAudioDevicePropertyDeviceUID), *name = clean(text_of(id[i], kAudioObjectPropertyName));
+                // macOS makes temporary aggregates of its own.
+                if (hidden || !channels_of(id[i]) || !uid.length || !name.length || [name hasPrefix:@"CADefaultDevice"] || ![clean(uid) isEqualToString:uid]) continue;
+                [l addObject:[NSString stringWithFormat:@"%@\t%@", uid, name]];
+            }
+        }
+        // Whole lines only.
+        size_t k = 0;
+        for (NSString *s in l) {
+            size_t m = strlen(s.UTF8String);
+            if (k + m + 1 > no) break;
+            if (s != l.firstObject) o[k++] = '\n';
+            memcpy(o + k, s.UTF8String, m);
+            k += m;
+        }
+        return k;
+    }
+}
+
 static void close_queue(void) {
     if (!gQueue) return;
     AudioQueueStop(gQueue, true);
     AudioQueueDispose(gQueue, true);
     gQueue = NULL;
 }
-static OSStatus open_channels(uint64_t session, UInt32 channels) {
+// `uid`: nil for the default microphone.
+static OSStatus open_channels(uint64_t session, UInt32 channels, NSString *uid) {
     AudioStreamBasicDescription f = {.mSampleRate = RATE, .mFormatID = kAudioFormatLinearPCM, .mFormatFlags = kAudioFormatFlagIsFloat | kAudioFormatFlagIsPacked, .mBytesPerPacket = 4 * channels, .mFramesPerPacket = 1, .mBytesPerFrame = 4 * channels, .mChannelsPerFrame = channels, .mBitsPerChannel = 32};
     OSStatus s = AudioQueueNewInput(&f, received, (void *)session, NULL, NULL, 0, &gQueue);
     if (s) { gQueue = NULL; return s; }
+    if (uid) {
+        CFStringRef u = (__bridge CFStringRef)uid;
+        s = AudioQueueSetProperty(gQueue, kAudioQueueProperty_CurrentDevice, &u, sizeof u);
+    }
     for (int i = 0; i < BUFFERS && !s; i++) {
         AudioQueueBufferRef b;
         s = AudioQueueAllocateBuffer(gQueue, AUDIO_FRAME * f.mBytesPerFrame, &b);
@@ -102,23 +169,26 @@ static OSStatus open_channels(uint64_t session, UInt32 channels) {
     if (s) close_queue();
     return s;
 }
-// Opens the default microphone. Averages its two channels; a single one otherwise, or if macOS refuses.
+// Opens the wanted microphone. Averages its two channels; a single one otherwise, or if macOS refuses.
 static OSStatus open_queue(uint64_t session) {
-    gMic = default_mic();
+    gMic = wanted_mic();
     if (gMic == kAudioObjectUnknown) return kAudioHardwareBadDeviceError;
     gChannels = channels_of(gMic);
-    OSStatus s = gChannels == 2 ? open_channels(session, 2) : -1;
-    return s ? open_channels(session, 1) : 0;
+    NSString *uid = gMic == chosen_mic() ? gChosen : nil;
+    OSStatus s = gChannels == 2 ? open_channels(session, 2, uid) : -1;
+    if (s) s = open_channels(session, 1, uid);
+    // The chosen one is there but does not open: better the default one than nothing.
+    return s && uid ? open_channels(session, 1, nil) : s;
 }
 
-// Twice a second during capture: has the default microphone changed, or gone silent?
+// Twice a second during capture: has the wanted microphone changed, or gone silent?
 static void stay_awake(uint64_t session) {
     pthread_mutex_lock(&gM);
     BOOL live_one = gIsActive && session == gSession;
     BOOL silent = yp_now() - gReceived > SILENT_S;
     pthread_mutex_unlock(&gM);
     if (!live_one) return;
-    AudioObjectID id = default_mic();
+    AudioObjectID id = wanted_mic();
     if (!gFaulted && !silent && (id == gMic || id == kAudioObjectUnknown)) return;
     close_queue();
     BOOL was = gFaulted;
@@ -128,7 +198,7 @@ static void stay_awake(uint64_t session) {
     if (gFaulted && !was && session == gSession) gLost = YES;
     pthread_cond_broadcast(&gC);
     pthread_mutex_unlock(&gM);
-    if (!gFaulted) yp_log_c("mic: resumed on the default microphone");
+    if (!gFaulted) yp_log_c("mic: resumed");
 }
 static void start_sleep_watch(uint64_t session, void (^gesture)(void), double period) {
     gSleeping = dispatch_source_create(DISPATCH_SOURCE_TYPE_TIMER, 0, 0, worker());
@@ -251,5 +321,5 @@ double ym_mic_end(void) {
     pthread_mutex_unlock(&gM);
     return f;
 }
-// Pretends the default microphone has changed: the capture must restart by itself.
+// Pretends the microphone has changed: the capture must restart by itself.
 void ym_mic_change(void) { dispatch_sync(worker(), ^{ gMic = kAudioObjectUnknown; }); }

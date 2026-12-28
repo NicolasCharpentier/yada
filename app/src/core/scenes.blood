@@ -39,7 +39,7 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-granted", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-appearance"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-granted", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
@@ -203,10 +203,13 @@ priv fn proof(name: str, mut v: Vec<Step>) -> f64 {
         held(mut v, 1.32, "ctrl+alt+k2", "⌃⌥D")
         step(mut v, 1.4, .Captured { combination: "ctrl+alt+k2", label: "⌃⌥D", whole: true })
         key(mut v, 1.45, .Down)
-        key(mut v, 1.5, .Right)
-        key(mut v, 1.55, .Right)
+        key(mut v, 1.48, .Right)
+        key(mut v, 1.51, .Down)
+        key(mut v, 1.54, .Right)
+        key(mut v, 1.57, .Right)
         key(mut v, 1.6, .Up)
-        key(mut v, 1.65, .Enter)
+        key(mut v, 1.63, .Up)
+        key(mut v, 1.66, .Enter)
         step(mut v, 1.8, .Captured { combination: "k53", label: "⎋", whole: true })
         step(mut v, 2.2, .Toggle)
         return 3.0
@@ -363,11 +366,14 @@ pub fn scene(name: str) -> Option<Scene> {
         step(mut v, 0.0, .Settings)
         a = 1.0
         duration = 1.5
-    } else if name == "settings-appearance" {
+    } else if name == "settings-appearance" || name == "settings-mic" {
         step(mut v, 0.0, .Settings)
         key(mut v, 0.8, .Down)
-        key(mut v, 1.4, .Right)
-        key(mut v, 1.8, .Right)
+        if name == "settings-mic" { key(mut v, 1.4, .Right) } else {
+            key(mut v, 1.0, .Down)
+            key(mut v, 1.4, .Right)
+            key(mut v, 1.8, .Right)
+        }
         a = 2.6
         duration = 3.0
     } else if name == "settings-capture" || name == "settings-refused" || name == "settings-changed" {
@@ -400,6 +406,7 @@ pub fn session(l: f32, h: f32, night: bool) -> yada.session.Session {
     s.accessibility = true
     s.models = .Ready
     s.shortcut = yada.shortcut.FALLBACK_LABEL.clone()
+    s.inputs = yada.contracts.Inputs { automatic: "Micro MacBook Pro", all: [yada.contracts.Input { id: "a", name: "Micro MacBook Pro" }, yada.contracts.Input { id: "b", name: "AirPods" }] }
     s.state.l = l
     s.state.h = h
     s.state.target = .Some(target(l, h))

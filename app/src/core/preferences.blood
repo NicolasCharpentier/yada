@@ -5,6 +5,9 @@ namespace yada.preferences
 @derive(std.Json, Eq, Show)
 pub struct Preferences {
     pub shortcut: str = ""
+    /// Identifier of the microphone, and its name for when it is unplugged.
+    pub mic: str = ""
+    pub mic_name: str = ""
     /// "light" or "dark"; anything else follows macOS.
     pub appearance: str = ""
 }

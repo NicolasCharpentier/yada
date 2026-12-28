@@ -128,10 +128,11 @@ own coordinates: the theme believes it draws on a small screen.
 ## Settings
 
 “Réglages…” in the menu, then ↑ ↓ to move, ← → or Enter to change, ⌫ to put the default shortcut back, Escape
-to close; a click does the same. Two settings for now: the shortcut, and the appearance (like macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
+to close; a click does the same. Three settings for now: the shortcut, the microphone, and the appearance (like
+macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
 (`src/core/preferences.blood`); an empty value means "the default".
 
-Behavior and drawing are apart: `Session` fills `State.settings` (lines, values or options, hints), and a theme only draws
+Behavior and drawing are apart: `Session` fills `State.settings` (lines, values or options), and a theme only draws
 that and says where things are (`settings_zones`). To add a setting: a field in `Preferences`, a line in `Session.show_settings` and what it does in `Session.choose`, an `Order` that `app.blood`
 carries out. Themes have nothing to change.
 
@@ -141,6 +142,11 @@ carries out. Themes have nothing to change.
   released (`native/shortcut.m`).
 - Refused: keys that write (no Cmd, Ctrl or Option), and Cmd+A, C, V, X, Z, S, Q, W (`src/core/shortcut.blood`).
 - macOS does not say that another app uses a combination. If that app takes the keyboard, the window says so.
+- What the window has to say (a refused shortcut, a lost keyboard) takes the place of the value. No legend.
+- "Automatique" follows the default microphone of macOS. A chosen one is kept by its permanent identifier: while
+  it is unplugged Yada uses the default one, and comes back to it by itself, even in the middle of a dictation
+  (`native/mic.m`). The outlet uses it too.
+- A line with many options is `compact`: only the chosen one shows, between two arrows.
 
 ## Writing a theme
 

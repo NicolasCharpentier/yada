@@ -377,10 +377,10 @@ static void trials_shortcut(void) {
     key_event(NSEventTypeKeyDown, 12, cmd, NO);
     key_event(NSEventTypeFlagsChanged, 55, 0, NO);
     c = captured();
-    say("Cmd released first, without the key's own release", [c isEqualToString:@"cmd+k12 =cmd+k12"]);
+    say("Cmd released first, without the key's own release", [c isEqualToString:@"cmd+k12 =cmd+k12 "]);
     key_event(NSEventTypeKeyDown, 53, 0, NO);
     key_event(NSEventTypeKeyUp, 53, 0, NO);
-    say("Escape comes back too", [captured() isEqualToString:@"k53 =k53"]);
+    say("Escape comes back too", [captured() isEqualToString:@"k53 =k53 "]);
     yp_capture(0);
     say("afterwards, keys pass again", key_event(NSEventTypeKeyDown, 2, 0, NO) && !captured().length);
     withdraw();

@@ -135,6 +135,7 @@ static void release_it(void) {
     yp_event(YP_CAPTURE, 1, gHeld.UTF8String);
     gHeld = nil;
 }
+static BOOL bare(NSEventModifierFlags f) { return !(f & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift | NSEventModifierFlagCommand)); }
 // True if the event is ours and must go no further.
 static BOOL take(NSEvent *e) {
     NSEventModifierFlags f = e.modifierFlags;
@@ -147,12 +148,14 @@ static BOOL take(NSEvent *e) {
     }
     if (e.type == NSEventTypeKeyUp && gHeld && e.keyCode == gCode) {
         release_it();
+        if (bare(e.modifierFlags)) yp_event(YP_CAPTURE, 0, "");
         return YES;
     }
     if (e.type == NSEventTypeFlagsChanged) {
         // macOS may keep the key's release to itself while Cmd is down.
+        if (gHeld && bare(f)) release_it();
+        // An empty one says that nothing is held any more.
         if (!gHeld) yp_event(YP_CAPTURE, 0, combination(f, -1).UTF8String);
-        else if (!(f & (NSEventModifierFlagControl | NSEventModifierFlagOption | NSEventModifierFlagShift | NSEventModifierFlagCommand))) release_it();
     }
     return NO;
 }

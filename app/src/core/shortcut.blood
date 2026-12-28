@@ -15,12 +15,12 @@ const EVERYWHERE: str = " ⌘A ⌘C ⌘V ⌘X ⌘Z ⌘S ⌘Q ⌘W "
 /// Escape alone: give up.
 pub fn gives_up(combination: str) -> bool { combination == ESCAPE }
 
-/// Why this combination is refused, in one sentence for the user; "" if it is fine.
+/// Why this combination is refused, in a few words for the user; "" if it is fine.
 pub fn problem(combination: str, label: str) -> str {
     let parts = combination.split("+")
     let key = parts[parts.len() - 1].clone()
     let strong = parts.contains("cmd") || parts.contains("ctrl") || parts.contains("alt")
-    if !strong && !FUNCTIONS.contains(" $key ") { return "Ajoute ⌘, ⌃ ou ⌥ : seule, cette touche sert à écrire." }
-    if combination == "cmd+k9" || EVERYWHERE.contains(" $label ") { return "$label sert déjà dans toutes les apps. Choisis-en un autre." }
+    if !strong && !FUNCTIONS.contains(" $key ") { return "Ajoute ⌘, ⌃ ou ⌥" }
+    if combination == "cmd+k9" || EVERYWHERE.contains(" $label ") { return "$label sert déjà partout" }
     ""
 }

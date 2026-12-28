@@ -212,3 +212,11 @@ test "menu: every identifier leads to its command" {
     assert from_menu("recent:3") == .Some(.CopyRecent { i: 3 })
     assert from_menu("other") is .None
 }
+
+test "microphones: the list, with or without a default one" {
+    assert read_inputs("") == yada.contracts.Inputs {}
+    let r = read_inputs("Q9-1\nusb:1\tQ9-1\nbt:2\tAirPods de Zoé")
+    assert r.automatic == "Q9-1"
+    assert r.all == [yada.contracts.Input { id: "usb:1", name: "Q9-1" }, yada.contracts.Input { id: "bt:2", name: "AirPods de Zoé" }]
+    assert read_inputs("\nusb:1\tQ9-1").all.len() == 1
+}

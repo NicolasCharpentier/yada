@@ -20,9 +20,9 @@ test "shortcut: what is refused, and why" {
     assert yada.shortcut.problem("shift+k96", "⇧F5") == ""
     assert yada.shortcut.problem("k2", "D").starts_with("Ajoute")
     assert yada.shortcut.problem("shift+k2", "⇧D").starts_with("Ajoute")
-    assert yada.shortcut.problem("cmd+k8", "⌘C").contains("toutes les apps")
+    assert yada.shortcut.problem("cmd+k8", "⌘C").contains("partout")
     // The key Yada pastes with, whatever it is called.
-    assert yada.shortcut.problem("cmd+k9", "⌘K").contains("toutes les apps")
+    assert yada.shortcut.problem("cmd+k9", "⌘K").contains("partout")
     assert yada.shortcut.problem("shift+cmd+k8", "⇧⌘C") == ""
 }
 
@@ -41,7 +41,6 @@ test "settings: a new shortcut, from Enter to the confirmation" {
         assert s.take() == [Order.Capture { is_active: false }, Order.SetShortcut { combination: "ctrl+alt+k2" }]
         s.shortcut_set("⌃⌥D", "", 2.4)
         assert s.state.settings.value(SHORTCUT) == "⌃⌥D"
-        assert s.state.settings.hint().contains("⌃⌥D")
         // Closing gives the keyboard back.
         press(mut s, .Escape, 3.0)
         s.advance(3.4, yada.themes.Theme.Base.setting(s.state))
@@ -59,7 +58,14 @@ test "settings: refused, given up, taken, keyboard lost" {
         // Refused: the capture goes on.
         s.captured("k2", "D", true, 2.2)
         assert s.state.settings.capturing && s.take().is_empty()
-        assert s.state.settings.hint().starts_with("Ajoute")
+        assert s.state.settings.value(SHORTCUT).starts_with("Ajoute")
+        // It stays while the fingers leave the keys, then gives way to the next ones.
+        s.captured("", "", false, 2.25)
+        assert s.state.settings.value(SHORTCUT).starts_with("Ajoute")
+        s.captured("alt", "⌥", false, 2.4)
+        assert s.state.settings.value(SHORTCUT) == "⌥"
+        s.captured("", "", false, 2.45)
+        assert s.state.settings.value(SHORTCUT) == TYPE_IT
         s.captured("k53", "⎋", true, 2.6)
         assert !s.state.settings.capturing
         assert s.state.settings.value(SHORTCUT) == "⌘D"
@@ -68,12 +74,14 @@ test "settings: refused, given up, taken, keyboard lost" {
         press(mut s, .Enter, 3.0)
         s.captured("alt+k2", "⌥D", true, 3.2)
         s.shortcut_set("⌘D", "pris", 3.2)
-        assert s.state.settings.value(SHORTCUT) == "⌘D"
-        assert s.state.settings.hint() == "pris"
+        assert s.shortcut == "⌘D" && s.state.settings.value(SHORTCUT) == "pris"
         let _ = s.take()
         // Another app reacted to the combination.
         press(mut s, .Enter, 4.0)
         s.capture_lost(4.2)
+        assert s.state.settings.value(SHORTCUT) == LOST
+        s.advance(4.2 + MESSAGE_S + 0.1, yada.themes.Theme.Base.setting(s.state))
+        assert s.state.settings.value(SHORTCUT) == "⌘D"
         assert !s.state.settings.capturing
         assert s.take().contains(Order.Capture { is_active: false })
     }
@@ -98,8 +106,9 @@ test "settings: arrows move and choose, the choice applies at once" {
         press(mut s, .Right, 1.6)
         assert s.state.settings.focus == SHORTCUT && s.take().is_empty()
         press(mut s, .Down, 2.0)
+        assert s.state.settings.focus == INPUT
+        press(mut s, .Down, 2.0)
         assert s.state.settings.focus == APPEARANCE
-        assert s.state.settings.hint().contains("comme macOS")
         press(mut s, .Left, 2.1)
         press(mut s, .Backspace, 2.1)
         assert s.take().is_empty()
@@ -129,7 +138,7 @@ test "settings: everything also works with a click, in every theme" {
             let z = th.setting(s.state).settings_zones
             assert z.lines.len() == s.state.settings.lines.len() && z.options.len() == z.lines.len()
             for i in 0..z.lines.len() {
-                assert z.options[i].len() == s.state.settings.lines[i].options.len()
+                assert z.options[i].len() == if s.state.settings.lines[i].compact { 2 } else { s.state.settings.lines[i].options.len() }
                 for o in z.options[i] { assert o.x >= z.lines[i].x && o.x + o.l <= z.lines[i].x + z.lines[i].l }
             }
             assert z.close.l > 0.0
@@ -150,6 +159,41 @@ test "settings: everything also works with a click, in every theme" {
         click(mut s, z.close, 3.0)
         s.advance(3.3, yada.themes.Theme.Gallium.setting(s.state))
         assert s.state.view is .Nothing
+    }
+}
+
+priv fn plugged(names: [str]) -> yada.contracts.Inputs {
+    let r = yada.contracts.Inputs { automatic: names[0].clone() }
+    for n in names { r.all.push(yada.contracts.Input { id: "id-$n", name: n.clone() }) }
+    r
+}
+
+test "settings: the microphone, unplugged then back" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        s.set_inputs(plugged(["Mac", "AirPods"]), 1.5)
+        assert s.state.settings.value(INPUT) == "Automatique · Mac"
+        press(mut s, .Down, 2.0)
+        press(mut s, .Left, 2.1)
+        // Around the end of the list.
+        let airpods = yada.contracts.Input { id: "id-AirPods", name: "AirPods" }
+        assert s.take() == [Order.SetInput { input: airpods.clone() }]
+        assert s.state.settings.value(INPUT) == "AirPods"
+        s.set_inputs(plugged(["Mac"]), 2.5)
+        assert s.state.settings.value(INPUT) == "AirPods (débranché)"
+        assert s.input == airpods && s.take().is_empty()
+        s.set_inputs(plugged(["Mac", "Autre", "AirPods"]), 3.0)
+        assert s.state.settings.value(INPUT) == "AirPods" && s.state.settings.lines[INPUT].chosen == 3
+        // With a click: the name goes forward, back to macOS's choice; the arrow goes back.
+        click(mut s, yada.themes.Theme.Gallium.setting(s.state).settings_zones.options[INPUT][1], 3.2)
+        assert s.take().contains(Order.SetInput { input: yada.contracts.Input {} })
+        click(mut s, yada.themes.Theme.Gallium.setting(s.state).settings_zones.options[INPUT][0], 3.4)
+        assert s.input == airpods
+        // No microphone at all.
+        s.input = yada.contracts.Input {}
+        s.set_inputs(yada.contracts.Inputs {}, 3.6)
+        assert s.state.settings.value(INPUT) == "Automatique"
+        press(mut s, .Right, 3.7)
     }
 }
 

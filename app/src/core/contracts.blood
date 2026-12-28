@@ -172,6 +172,9 @@ pub service System {
     fn mic() -> Permission
     /// macOS prompt; answered by `MicResponds`. Already refused: opens System Settings.
     fn request_mic()
+    /// The microphones; and the one to listen to, by its identifier ("": like macOS).
+    fn inputs() -> Inputs
+    fn choose_input(id: str)
     fn accessibility() -> bool
     /// macOS prompt, and opens System Settings.
     fn request_accessibility()
@@ -238,7 +241,8 @@ pub struct Zones {
     pub validate: yada.canvas.Rect = yada.canvas.Rect {}
 }
 
-/// Settings window. `options`: for each line, the place of each of its choices (none for a free value).
+/// Settings window. `options`: for each line, the place of each of its choices (none for a free value; for
+/// a `compact` line, two: previous and next).
 @derive(Eq, Show)
 pub struct SettingsZones {
     pub card: yada.canvas.Rect = yada.canvas.Rect {}
@@ -246,6 +250,14 @@ pub struct SettingsZones {
     pub lines: Vec<yada.canvas.Rect> = []
     pub options: Vec<Vec<yada.canvas.Rect>> = []
 }
+
+/// A microphone: its permanent identifier, and its name.
+@derive(Eq, Show)
+pub struct Input { pub id: str = "", pub name: str = "" }
+
+/// Those plugged in, and the name of the one macOS uses.
+@derive(Eq, Show)
+pub struct Inputs { pub automatic: str = "", pub all: Vec<Input> = [] }
 
 /// Light or dark: like macOS, or always the same.
 @derive(Copy, Eq, Show)

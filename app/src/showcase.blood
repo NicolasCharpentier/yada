@@ -37,7 +37,7 @@ priv fn groups() -> Vec<Group> {
             live("Erreur", "error")
             live("Erreur longue", "long-error")
         ] }
-        Group { title: "Réglages, la suite", tiles: [card("Saisie d'un raccourci", "settings-capture"), card("Refusé", "settings-refused"), card("Retenu", "settings-changed"), card("Apparence", "settings-appearance")] }
+        Group { title: "Réglages, la suite", tiles: [card("Saisie d'un raccourci", "settings-capture"), card("Refusé", "settings-refused"), card("Retenu", "settings-changed"), card("Micro", "settings-mic"), card("Apparence", "settings-appearance")] }
         Group { title: "Première configuration, la suite", tiles: [card("Micro refusé", "permissions-denied"), card("Tout est autorisé", "permissions-granted")] }
     ]
 }

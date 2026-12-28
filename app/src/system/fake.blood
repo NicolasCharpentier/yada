@@ -5,6 +5,8 @@ pub layer Fake: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
     fn event() -> Option<yada.contracts.SystemEvt> { next() }
     fn mic() -> yada.contracts.Permission { .Granted }
     fn request_mic() {}
+    fn inputs() -> yada.contracts.Inputs { inputs() }
+    fn choose_input(id: str) { Native.choose_input(id) }
     fn accessibility() -> bool { true }
     fn request_accessibility() {}
     fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Factice" } }
@@ -26,6 +28,8 @@ pub layer Headless: yada.contracts.System needs { Native, yada.bridge.Panel, yad
     fn event() -> Option<yada.contracts.SystemEvt> { next() }
     fn mic() -> yada.contracts.Permission { .Granted }
     fn request_mic() {}
+    fn inputs() -> yada.contracts.Inputs { inputs() }
+    fn choose_input(id: str) { Native.choose_input(id) }
     fn accessibility() -> bool { true }
     fn request_accessibility() {}
     fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Essai" } }

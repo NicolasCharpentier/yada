@@ -6,6 +6,8 @@ pub extern service Native {
     fn menu_visible() -> u32 = "ys_menu_visible"
     fn menu_click(id: [u8]) -> u32 = "ys_menu_click"
     fn mic_permission() -> u32 = "ys_mic_permission"
+    fn inputs(mut o: [u8]) -> u64 = "ym_mic_list"
+    fn choose_input(id: [u8]) = "ym_mic_choose"
     fn mic_request() = "ys_mic_request"
     fn accessibility() -> u32 = "ys_accessibility"
     fn accessibility_request() -> u32 = "ys_accessibility_request"
@@ -34,6 +36,8 @@ pub layer Real: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
     fn event() -> Option<yada.contracts.SystemEvt> { next() }
     fn mic() -> yada.contracts.Permission { permission(Native.mic_permission().to_i32()) }
     fn request_mic() { if Native.mic_permission() == 1 { Native.settings(0) } else { Native.mic_request() } }
+    fn inputs() -> yada.contracts.Inputs { inputs() }
+    fn choose_input(id: str) { Native.choose_input(id) }
     fn accessibility() -> bool { Native.accessibility() != 0 }
     fn request_accessibility() { if Native.accessibility_request() == 0 { Native.settings(1) } }
     fn locate() -> yada.contracts.Locating {
@@ -77,7 +81,24 @@ priv fn data() -> str needs { Native } {
 
 priv fn lay(combination: str) -> str needs { yada.bridge.Panel } {
     let e = yada.bridge.Panel.shortcut(combination)
-    if e == 0 { "" } else if e == 1 { "Raccourci illisible : $combination" } else { "${label(combination)} est déjà pris par une autre app." }
+    if e == 0 { "" } else if e == 1 { "Raccourci illisible : $combination" } else { "${label(combination)} est déjà pris" }
+}
+
+priv fn inputs() -> yada.contracts.Inputs needs { Native } {
+    let o: Vec<u8> = Vec.filled<u8>(8192, 0)
+    let n = Native.inputs(mut o.items.slice_mut(0, 8192))
+    read_inputs(std.text.from_utf8_slice(o.view_of()[0..n]) catch { Malformed { .. } => "" })
+}
+
+/// The format of `ym_mic_list`.
+priv fn read_inputs(text: str) -> yada.contracts.Inputs {
+    let lines = text.split("\n")
+    let r = yada.contracts.Inputs { automatic: lines[0].clone() }
+    for i in 1..lines.len() {
+        let c = lines[i].split("\t")
+        if c.len() == 2 { r.all.push(yada.contracts.Input { id: c[0].clone(), name: c[1].clone() }) }
+    }
+    r
 }
 
 priv fn label(combination: str) -> str needs { yada.bridge.Panel } {
