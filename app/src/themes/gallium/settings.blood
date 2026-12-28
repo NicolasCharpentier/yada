@@ -43,8 +43,6 @@ priv fn small() -> yada.canvas.Typeface { avenir(12.0, 600.0) }
 
 const CLOSE: str = "Fermer"
 const ESC: str = "esc"
-/// Space on each side of an option.
-const OPTION_PAD: f32 = 11.0
 /// Room for an icon between its arrows, and its size.
 const ICON_W: f32 = 34.0
 const ICON: f32 = 9.5
@@ -56,11 +54,11 @@ const NAME_MAX: f32 = 236.0
 /// `s`, cut with an ellipsis if it is wider than `NAME_MAX`.
 priv fn fitted(s: str) -> str needs { yada.canvas.Native } {
     if yada.canvas.measure(s, option()) <= NAME_MAX { return s.clone() }
-    let end = yada.canvas.byte_at(s, option(), NAME_MAX - 12.0)
-    "${s[0..std.text.floor_char_boundary(s, end)].trim_end()}…"
+    let end = yada.canvas.byte_at(s, option(), NAME_MAX - 18.0)
+    "${s[0..std.text.floor_char_boundary(s, end)].trim_end()}…${if s.ends_with(")") { ")" } else { "" }}"
 }
 
-/// Of the name shown by a compact line.
+/// Of what a line with options shows.
 priv fn value_width(l: yada.state.Line) -> f32 needs { yada.canvas.Native } { if l.icons { ICON_W } else { std.f32.round(yada.canvas.measure(fitted(l.options[l.chosen]), option())) } }
 
 pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
@@ -71,24 +69,13 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
     for i in 0..e.settings.lines.len() {
         let r = yada.canvas.Rect { x: c.x + EDGE, y: c.y + HEAD + i.to_f32() * LINE, l: c.l - 2.0 * EDGE, h: LINE }
         let o: Vec<yada.canvas.Rect> = []
-        // From right to left; the pill of the last one leaves the same margin as above and below.
-        let x = r.x + r.l - 7.0
-        if e.settings.lines[i].compact {
+        if !e.settings.lines[i].options.is_empty() {
             // The left arrow goes back; the name and the right arrow go forward.
+            let x = r.x + r.l - 7.0
             let l = value_width(e.settings.lines[i])
             o.push(yada.canvas.Rect { x: x - l - 2.0 * ARROW, y: r.y + 7.0, l: ARROW, h: LINE - 14.0 })
             o.push(yada.canvas.Rect { x: x - l - ARROW, y: r.y + 7.0, l: l + ARROW, h: LINE - 14.0 })
-            z.lines.push(r)
-            z.options.push(move o)
-            continue
         }
-        let n = e.settings.lines[i].options.len()
-        for k in 0..n {
-            let l = std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD)
-            x -= l
-            o.push(yada.canvas.Rect { x: x, y: r.y + 7.0, l: l, h: LINE - 14.0 })
-        }
-        o.reverse()
         z.lines.push(r)
         z.options.push(move o)
     }
@@ -112,7 +99,7 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
     if o <= 0.0 { return }
     let y = r.y + (LINE - 22.0) * 0.5
     engrave(mut t, l.name, r.x + PAD - EDGE, y, bold(), 22.0, 1.0, o, ink)
-    if l.compact {
+    if !l.options.is_empty() {
         let next = options[1]
         for m in l.values {
             let s = fitted(m.text)
@@ -129,12 +116,6 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
     }
     let right = r.x + r.l - PAD + EDGE
     for m in l.values { engrave(mut t, m.text, yada.words.half(right - yada.canvas.measure(m.text, bold())), y, bold(), 22.0, value, o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
-    for k in 0..options.len() {
-        let mark = yada.curves.sat(l.marks[k].x)
-        let z = options[k]
-        pill(mut t, z, ink, o * 0.17 * mark)
-        engrave(mut t, l.options[k], z.x + OPTION_PAD, z.y + (z.h - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * yada.curves.lerp(0.7 + 0.2 * hover(e, z), 1.0, mark), ink)
-    }
 }
 
 pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {

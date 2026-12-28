@@ -83,7 +83,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         p.a = t + 0.8
     } else if p.stage == 6 {
         p.say("settings open, on ${s.shortcut}", e.view is .Settings && e.settings.value(0) == s.shortcut)
-        p.say("microphone shown: ${e.settings.value(1)}, among ${s.inputs.all.len()}", e.settings.value(1).starts_with(if s.input.id.is_empty() { "Automatique" } else { s.input.name.clone() }))
+        p.say("microphone shown: ${e.settings.value(1)}, among ${s.inputs.all.len()}", e.settings.value(1).starts_with(if s.input.id.is_empty() { "Auto (" } else { s.input.name.clone() }))
         if yada.bridge.Panel.has_keyboard(host) == 0 && yada.bridge.Panel.locked() != 0 {
             p.ignores += 1
             yada.bridge.log("UNVERIFIABLE choosing a shortcut: the screen is locked, macOS keeps the keyboard")
@@ -107,18 +107,18 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         let _ = yada.system.Native.menu_click("settings")
         p.a = t + 0.8
     } else if p.stage == 11 {
-        p.click(s, host, 3, 2)
+        p.click(s, host, 3, 0)
         p.a = t + 0.8
     } else if p.stage == 12 {
-        p.say("click on “Sombre” → dark (${e.dark})", s.appearance is .Dark && e.dark > 0.9)
-        p.click(s, host, 3, 1)
+        p.say("left arrow of the appearance → dark (${e.dark})", s.appearance is .Dark && e.dark > 0.9)
+        p.click(s, host, 3, 0)
         p.a = t + 0.8
     } else if p.stage == 13 {
-        p.say("click on “Clair” → light (${e.dark})", s.appearance is .Light && e.dark < 0.1)
+        p.say("left arrow again → light (${e.dark})", s.appearance is .Light && e.dark < 0.1)
         p.click(s, host, 2, 1)
         p.a = t + 0.8
     } else if p.stage == 14 {
-        p.say("click on the second theme → ${s.theme.id()}, settings still there", s.theme is .Reflet && e.view is .Settings)
+        p.say("right arrow of the theme → ${s.theme.id()}, settings still there", s.theme is .Reflet && e.view is .Settings)
         let z = yada.themes.FALLBACK.settings_zones(e).close
         yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
         p.a = t + 0.8
@@ -129,7 +129,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
     false
 }
 
-/// Clicks on a choice of a line.
+/// Clicks on an arrow of a line: 0 left, 1 right.
 priv fn Checks.click(p: Checks, s: yada.session.Session, host: u64, line: u64, k: u64) needs { yada.bridge.Panel, yada.canvas.Native } {
     let z = yada.themes.FALLBACK.settings_zones(s.state).options[line][k]
     yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)

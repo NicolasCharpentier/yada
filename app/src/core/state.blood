@@ -71,10 +71,9 @@ pub struct Line {
     pub name: str
     /// The free value, and those fading out.
     pub values: Vec<Message> = []
+    /// Only the chosen one shows, in `values`, between two arrows. Empty: a free value.
     pub options: Vec<str> = []
     pub chosen: u64 = 0
-    /// Too many options, or too long: only the chosen one shows, in `values`, between two arrows.
-    pub compact: bool = false
     /// The options are ids of themes: only the icon of the chosen one shows, the others stay a surprise.
     pub icons: bool = false
     /// How much each option is the chosen one, `0..1`, continuous.
@@ -84,6 +83,12 @@ pub struct Line {
 pub fn Line.free(name: str, value: str) -> Line { Line { name: name.clone(), values: [Message { text: value.clone(), error: false, a: -100.0 }] } }
 
 pub fn Line.choice(name: str, options: Vec<str>, chosen: u64) -> Line {
+    let l = Line.marked(name, options, chosen)
+    l.values = [Message { text: options[chosen].clone(), error: false, a: -100.0 }]
+    l
+}
+
+priv fn Line.marked(name: str, options: Vec<str>, chosen: u64) -> Line {
     let l = Line { name: name.clone(), options: options.clone(), chosen: chosen }
     for i in 0..options.len() { l.marks.push(yada.curves.Spring { x: if i == chosen { 1.0 } else { 0.0 }, target: if i == chosen { 1.0 } else { 0.0 } }) }
     l
@@ -103,18 +108,9 @@ priv fn current(v: Vec<Message>) -> str {
     ""
 }
 
-pub fn Line.compact(name: str, options: Vec<str>, chosen: u64) -> Line {
-    let l = Line.free(name, options[chosen])
-    l.options = options.clone()
-    l.chosen = chosen
-    l.compact = true
-    l
-}
-
 pub fn Line.icons(name: str, options: Vec<str>, chosen: u64) -> Line {
-    let l = Line.choice(name, options, chosen)
+    let l = Line.marked(name, options, chosen)
     l.icons = true
-    l.compact = true
     l
 }
 

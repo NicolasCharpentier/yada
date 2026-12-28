@@ -350,10 +350,12 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
         if t - control > 0.5 || v.look_changed {
             control = t
             v.look_changed = false
+            let macos = yada.bridge.Panel.dark() != 0
+            v.session.set_macos(macos, t)
             let dark = match v.preferences.look() {
                 .Light => false
                 .Dark => true
-                .System => yada.bridge.Panel.dark() != 0
+                .System => macos
             }
             if o.dark is .Some(d) { dark = d }
             night_aim = if dark { 1.0 } else { 0.0 }

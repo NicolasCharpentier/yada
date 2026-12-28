@@ -144,12 +144,13 @@ carries out. Themes have nothing to change.
 - Refused: keys that write (no Cmd, Ctrl or Option), and Cmd+A, C, V, X, Z, S, Q, W (`src/core/shortcut.blood`).
 - macOS does not say that another app uses a combination. If that app takes the keyboard, the window says so.
 - What the window has to say (a refused shortcut, a lost keyboard) takes the place of the value. No legend.
-- "Automatique" follows the default microphone of macOS. A chosen one is kept by its permanent identifier: while
+- "Auto (…)" follows macOS and says what that gives now: "Auto (sombre)", "Auto (AirPods)".
+- For the microphone, it follows the default microphone of macOS. A chosen one is kept by its permanent identifier: while
   it is unplugged Yada uses the default one, and comes back to it by itself, even in the middle of a dictation
   (`native/mic.m`). The outlet uses it too.
-- A line with many options is `compact`: only the chosen one shows, between two arrows.
-- The theme is chosen by its icon, without a name (`Line.icons`, `Theme.icon`), and only the current one shows:
-  the others are a surprise. It also shows under the panel, and changes at once.
+- A line with options shows only the chosen one, between two arrows, and goes around.
+- The theme is chosen by its icon, without a name (`Line.icons`, `Theme.icon`): the
+  others are a surprise. It also shows under the panel, and changes at once.
 
 ## Writing a theme
 

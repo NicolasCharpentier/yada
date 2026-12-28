@@ -453,6 +453,7 @@ pub fn session(l: f32, h: f32, night: bool) -> yada.session.Session {
     s.models = .Ready
     s.shortcut = yada.shortcut.FALLBACK_LABEL.clone()
     s.inputs = yada.contracts.Inputs { automatic: "Micro MacBook Pro", all: [yada.contracts.Input { id: "a", name: "Micro MacBook Pro" }, yada.contracts.Input { id: "b", name: "AirPods" }] }
+    s.macos_dark = night
     s.state.l = l
     s.state.h = h
     s.state.target = .Some(target(l, h))

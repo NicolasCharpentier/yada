@@ -29,7 +29,7 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 | 15 | Quit, relaunch, Ctrl+Option+D | It dictates: the choice was kept |
 | 16 | "Réglages…", Enter, Cmd+C | The reason takes the place of the shortcut; it still waits. Escape keeps the shortcut in place |
 | 17 | ⌫, then Escape | Back to Cmd+D |
-| 18 | "Réglages…", with the mouse: "Clair", "Sombre", "Automatique", then "Fermer" | The window changes at once; "Automatique" goes back to the appearance of macOS |
+| 18 | "Réglages…", with the mouse: the arrows of "Apparence", then "Fermer" | The window changes at once; "Auto" goes back to the appearance of macOS, and says which. It follows if macOS changes meanwhile |
 | 19 | "Réglages…", ↓, then ← → with a second microphone plugged in (AirPods, headset). Escape, dictate into it | It is in the list by its name, and it is the one that listens |
 | 20 | Unplug it, "Réglages…", dictate; plug it back, dictate | "(débranché)" next to its name, and the default microphone listens; then it is used again |
 | 21 | "Réglages…", ↓ to "Thème", → until the red light, then Cmd+D and a sentence; quit and relaunch | The drop under the panel turns into the light at once. The dictation has the light and its shot, after a relaunch too |

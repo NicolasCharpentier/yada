@@ -118,15 +118,19 @@ test "settings: arrows move and choose, the choice applies at once" {
         assert s.take() == [Order.SetTheme { theme: .Reflet }]
         press(mut s, .Down, 2.0)
         assert s.state.settings.focus == APPEARANCE
-        press(mut s, .Left, 2.1)
         press(mut s, .Backspace, 2.1)
-        assert s.take().is_empty()
+        assert s.take().is_empty() && s.state.settings.value(APPEARANCE) == "Auto (clair)"
+        // What macOS does shows at once, without touching the choice.
+        s.set_macos(true, 2.1)
+        assert s.take().is_empty() && s.state.settings.value(APPEARANCE) == "Auto (sombre)"
         press(mut s, .Right, 2.2)
         press(mut s, .Right, 2.3)
-        press(mut s, .Right, 2.4)
         assert s.take() == [Order.SetAppearance { a: .Light }, Order.SetAppearance { a: .Dark }]
+        assert s.state.settings.value(APPEARANCE) == "Sombre"
+        s.set_macos(false, 2.4)
+        assert s.state.settings.value(APPEARANCE) == "Sombre"
         press(mut s, .Enter, 2.5)
-        assert s.take() == [Order.SetAppearance { a: .System }]
+        assert s.take() == [Order.SetAppearance { a: .System }] && s.state.settings.value(APPEARANCE) == "Auto (clair)"
         // Kept from one opening to the next.
         press(mut s, .Right, 2.6)
         press(mut s, .Escape, 2.7)
@@ -154,7 +158,7 @@ test "settings: everything also works with a click, in every theme" {
             let z = th.setting(s.state).settings_zones
             assert z.lines.len() == s.state.settings.lines.len() && z.options.len() == z.lines.len()
             for i in 0..z.lines.len() {
-                assert z.options[i].len() == if s.state.settings.lines[i].compact { 2 } else { s.state.settings.lines[i].options.len() }
+                assert z.options[i].len() == if s.state.settings.lines[i].options.is_empty() { 0 } else { 2 }
                 for o in z.options[i] { assert o.x >= z.lines[i].x && o.x + o.l <= z.lines[i].x + z.lines[i].l }
             }
             assert z.close.l > 0.0
@@ -165,7 +169,7 @@ test "settings: everything also works with a click, in every theme" {
         assert s.state.settings.capturing
         assert s.take().contains(Order.Capture { is_active: true })
         // Elsewhere: gives up the capture, and does what was clicked.
-        click(mut s, z.options[APPEARANCE][2], 2.5)
+        click(mut s, z.options[APPEARANCE][0], 2.5)
         assert !s.state.settings.capturing && s.state.settings.focus == APPEARANCE
         let o = s.take()
         assert o.contains(Order.Capture { is_active: false }) && o.contains(Order.SetAppearance { a: .Dark })
@@ -198,7 +202,7 @@ test "settings: the microphone, unplugged then back" {
     provide { yada.canvas.Native } {
         let s = opened()
         s.set_inputs(plugged(["Mac", "AirPods"]), 1.5)
-        assert s.state.settings.value(INPUT) == "Automatique · Mac"
+        assert s.state.settings.value(INPUT) == "Auto (Mac)"
         press(mut s, .Down, 2.0)
         press(mut s, .Left, 2.1)
         // Around the end of the list.
@@ -218,7 +222,7 @@ test "settings: the microphone, unplugged then back" {
         // No microphone at all.
         s.input = yada.contracts.Input {}
         s.set_inputs(yada.contracts.Inputs {}, 3.6)
-        assert s.state.settings.value(INPUT) == "Automatique"
+        assert s.state.settings.value(INPUT) == "Auto"
         press(mut s, .Right, 3.7)
     }
 }

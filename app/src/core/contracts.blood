@@ -241,8 +241,7 @@ pub struct Zones {
     pub validate: yada.canvas.Rect = yada.canvas.Rect {}
 }
 
-/// Settings window. `options`: for each line, the place of each of its choices (none for a free value; for
-/// a `compact` line, two: previous and next).
+/// Settings window. `options`: for each line, two places, previous and next; none for a free value.
 @derive(Eq, Show)
 pub struct SettingsZones {
     pub card: yada.canvas.Rect = yada.canvas.Rect {}

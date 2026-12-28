@@ -170,13 +170,12 @@ pub fn settings_zones(e: yada.state.State) -> yada.contracts.SettingsZones needs
     let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - 92.0, y: c.y + 22.0, l: 72.0, h: 28.0 } }
     for i in 0..e.settings.lines.len() {
         let r = yada.canvas.Rect { x: c.x + 20.0, y: c.y + 62.0 + i.to_f32() * LINE_H, l: c.l - 40.0, h: LINE_H - 8.0 }
-        let n = e.settings.lines[i].options.len()
         let o: Vec<yada.canvas.Rect> = []
-        if e.settings.lines[i].compact {
+        if !e.settings.lines[i].options.is_empty() {
             // The right half goes forward, the left arrow back.
             o.push(yada.canvas.Rect { x: r.x + 100.0, y: r.y, l: 30.0, h: r.h })
             o.push(yada.canvas.Rect { x: r.x + 130.0, y: r.y, l: r.l - 130.0, h: r.h })
-        } else { for k in 0..n { o.push(yada.canvas.Rect { x: r.x + r.l - 6.0 - 92.0 * (n - k).to_f32(), y: r.y + 6.0, l: 88.0, h: r.h - 12.0 }) } }
+        }
         z.lines.push(r)
         z.options.push(move o)
     }
@@ -203,16 +202,9 @@ pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yad
     }
     let small = yada.canvas.Typeface { size: 12.0, weight: 400.0 }
     for i in 0..s.lines.len() {
-        if s.lines[i].compact {
+        if !s.lines[i].options.is_empty() {
             yada.drawing.center("‹", p, mut t, z.options[i][0].x + 15.0, z.options[i][0].y + 26.0, ink(e, a))
             if s.lines[i].icons { for k in 0..s.lines[i].options.len() { if yada.themes.from_id(s.lines[i].options[k]) is .Some(th) { th.icon(z.lines[i].x + z.lines[i].l - 26.0, z.lines[i].y + 20.0, 10.0, a * yada.curves.sat(s.lines[i].marks[k].x), 0.0, e.dark, mut t) } } }
-            continue
-        }
-        for k in 0..s.lines[i].options.len() {
-        let r = z.options[i][k]
-        let pill = yada.canvas.hex(0x808898, 0.4 * a * s.lines[i].marks[k].x)
-        t.flat_rect(r, 8.0, pill, pill)
-        yada.drawing.center(s.lines[i].options[k], small, mut t, r.x + r.l * 0.5, r.y + 18.0, ink(e, a))
         }
     }
     yada.drawing.center("Fermer", small, mut t, z.close.x + z.close.l * 0.5, z.close.y + 18.0, ink(e, a))

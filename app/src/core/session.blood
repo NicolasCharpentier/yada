@@ -80,6 +80,7 @@ pub struct Session {
     pub inputs: yada.contracts.Inputs = yada.contracts.Inputs {}
     pub input: yada.contracts.Input = yada.contracts.Input {}
     pub appearance: yada.contracts.Appearance = .System
+    pub macos_dark: bool = false
     pub theme: yada.themes.Theme = .Gallium
     pub orders: Vec<Order> = []
     /// Number of the current dictation; replies for the others are ignored.
@@ -563,9 +564,28 @@ const LOST: str = "Pris par une autre app"
 /// A message leaves the line after this long.
 const MESSAGE_S: f64 = 3.0
 
+/// The choice that follows macOS, and what it gives now.
+priv fn automatic(now: str) -> str { if now.is_empty() { "Auto" } else { "Auto ($now)" } }
+
+priv fn Session.looks(s: Session) -> Vec<str> { [automatic(if s.macos_dark { "sombre" } else { "clair" }), "Clair", "Sombre"] }
+
+/// Appearance of macOS; to be called again while the settings are open.
+pub fn Session.set_macos(mut s: Session, dark: bool, t: f64) {
+    if s.macos_dark == dark { return }
+    s.macos_dark = dark
+    if s.state.view is .Settings { s.show_look(t) }
+}
+
+priv fn Session.show_look(mut s: Session, t: f64) {
+    let looks = s.looks()
+    let now = looks[s.state.settings.lines[APPEARANCE].chosen].clone()
+    s.state.settings.lines[APPEARANCE].options = move looks
+    s.state.settings.write(APPEARANCE, now, t)
+}
+
 /// Like macOS, then every microphone; the chosen one stays even unplugged. Returns them and the chosen rank.
 priv fn Session.input_choices(s: Session) -> (Vec<yada.contracts.Input>, u64) {
-    let o: Vec<yada.contracts.Input> = [yada.contracts.Input { id: "", name: if s.inputs.automatic.is_empty() { "Automatique" } else { "Automatique · ${s.inputs.automatic}" } }]
+    let o: Vec<yada.contracts.Input> = [yada.contracts.Input { id: "", name: automatic(s.inputs.automatic) }]
     let rank: u64 = 0
     for x in s.inputs.all {
         if x.id == s.input.id { rank = o.len() }
@@ -614,7 +634,7 @@ pub fn Session.show_settings(mut s: Session, t: f64) {
         if themes[i] == s.theme { theme = i }
         ids.push(themes[i].id())
     }
-    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.compact("Micro", names, input), yada.state.Line.icons("Thème", ids, theme), yada.state.Line.choice("Apparence", ["Automatique", "Clair", "Sombre"], look)], t)
+    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.choice("Micro", names, input), yada.state.Line.icons("Thème", ids, theme), yada.state.Line.choice("Apparence", s.looks(), look)], t)
     s.state.view = .Settings
     s.state.appeared_at = t
     s.state.t = t
@@ -663,6 +683,7 @@ priv fn Session.choose(mut s: Session, k: u64, t: f64) {
         return
     }
     s.appearance = if k == 1 { .Light } else if k == 2 { .Dark } else { .System }
+    s.show_look(t)
     s.sort_out(.SetAppearance { a: s.appearance })
 }
 
@@ -685,9 +706,7 @@ priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f6
         .Up => if i > 0 { s.focus_on(i - 1, t) }
         .Down => if i + 1 < n { s.focus_on(i + 1, t) }
         .Tab => s.focus_on(if mods.shift { (i + n - 1) % n } else { (i + 1) % n }, t)
-        .Left | .Right if s.state.settings.lines[i].compact => s.choose((chosen + (if key is .Left { options - 1 } else { 1 })) % options, t)
-        .Left => if options > 0 && chosen > 0 { s.choose(chosen - 1, t) }
-        .Right => if chosen + 1 < options { s.choose(chosen + 1, t) }
+        .Left | .Right if options > 0 => s.choose((chosen + (if key is .Left { options - 1 } else { 1 })) % options, t)
         .Enter | .Space => if i == SHORTCUT { s.type_shortcut(t) } else { s.choose((chosen + 1) % options, t) }
         .Backspace | .Delete => if i == SHORTCUT && s.shortcut != yada.shortcut.FALLBACK_LABEL { s.sort_out(.SetShortcut { combination: yada.shortcut.FALLBACK.clone() }) }
         _ => {}
@@ -710,7 +729,7 @@ priv fn Session.settings_click(mut s: Session, x: f32, y: f32, z: yada.contracts
         if i == SHORTCUT { if s.state.settings.capturing { s.give_up(t) } else { s.type_shortcut(t) } }
         let l = s.state.settings.lines[i].clone()
         let n = l.options.len()
-        for k in 0..z.options[i].len() { if z.options[i][k].holds(x, y) { s.choose(if !l.compact { k } else if k == 0 { (l.chosen + n - 1) % n } else { (l.chosen + 1) % n }, t) } }
+        for k in 0..z.options[i].len() { if z.options[i][k].holds(x, y) { s.choose(if k == 0 { (l.chosen + n - 1) % n } else { (l.chosen + 1) % n }, t) } }
         return
     }
 }
