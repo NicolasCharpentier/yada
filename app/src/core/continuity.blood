@@ -39,7 +39,7 @@ priv fn magnitudes(name: str) -> Vec<Magnitude> {
 
 /// Opacity of a small piece (a button); negative: not tracked.
 priv fn piece(t: yada.canvas.Trace) -> f32 {
-    if t.name == "canvas_flat" { return if t.l < 4.0 || t.h < 4.0 { -1.0 } else { std.f32.max(t.p[3], t.p[13]) } }
+    if t.name == "canvas_flat" { return if t.l < 4.0 || t.h < 4.0 { -1.0 } else { std.f32.max(t.p[3], if t.p[9] > 0.0 { t.p[13] } else { 0.0 }) } }
     -1.0
 }
 

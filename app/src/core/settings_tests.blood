@@ -33,14 +33,14 @@ test "settings: a new shortcut, from Enter to the confirmation" {
         assert s.state.settings.capturing
         assert s.take() == [Order.Capture { is_active: true }]
         s.captured("alt+ctrl", "⌃⌥", false, 2.2)
-        assert s.state.settings.value() == "⌃⌥"
+        assert s.state.settings.value(SHORTCUT) == "⌃⌥"
         s.captured("ctrl+alt+k2", "⌃⌥D", false, 2.3)
         assert s.take().is_empty()
         s.captured("ctrl+alt+k2", "⌃⌥D", true, 2.4)
         assert !s.state.settings.capturing
         assert s.take() == [Order.Capture { is_active: false }, Order.SetShortcut { combination: "ctrl+alt+k2" }]
         s.shortcut_set("⌃⌥D", "", 2.4)
-        assert s.state.settings.value() == "⌃⌥D"
+        assert s.state.settings.value(SHORTCUT) == "⌃⌥D"
         assert s.state.settings.hint().contains("⌃⌥D")
         // Closing gives the keyboard back.
         press(mut s, .Escape, 3.0)
@@ -62,13 +62,13 @@ test "settings: refused, given up, taken, keyboard lost" {
         assert s.state.settings.hint().starts_with("Ajoute")
         s.captured("k53", "⎋", true, 2.6)
         assert !s.state.settings.capturing
-        assert s.state.settings.value() == "⌘D"
+        assert s.state.settings.value(SHORTCUT) == "⌘D"
         assert s.take() == [Order.Capture { is_active: false }]
         // Refused by macOS: the previous one stays.
         press(mut s, .Enter, 3.0)
         s.captured("alt+k2", "⌥D", true, 3.2)
         s.shortcut_set("⌘D", "pris", 3.2)
-        assert s.state.settings.value() == "⌘D"
+        assert s.state.settings.value(SHORTCUT) == "⌘D"
         assert s.state.settings.hint() == "pris"
         let _ = s.take()
         // Another app reacted to the combination.
@@ -88,6 +88,68 @@ test "settings: Backspace puts the default back, once" {
         s.shortcut_set(yada.shortcut.FALLBACK_LABEL, "", 2.0)
         press(mut s, .Backspace, 2.5)
         assert s.take().is_empty()
+    }
+}
+
+test "settings: arrows move and choose, the choice applies at once" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        press(mut s, .Up, 1.5)
+        press(mut s, .Right, 1.6)
+        assert s.state.settings.focus == SHORTCUT && s.take().is_empty()
+        press(mut s, .Down, 2.0)
+        assert s.state.settings.focus == APPEARANCE
+        assert s.state.settings.hint().contains("comme macOS")
+        press(mut s, .Left, 2.1)
+        press(mut s, .Backspace, 2.1)
+        assert s.take().is_empty()
+        press(mut s, .Right, 2.2)
+        press(mut s, .Right, 2.3)
+        press(mut s, .Right, 2.4)
+        assert s.take() == [Order.SetAppearance { a: .Light }, Order.SetAppearance { a: .Dark }]
+        press(mut s, .Enter, 2.5)
+        assert s.take() == [Order.SetAppearance { a: .System }]
+        // Kept from one opening to the next.
+        press(mut s, .Right, 2.6)
+        press(mut s, .Escape, 2.7)
+        s.advance(3.0, yada.themes.Theme.Base.setting(s.state))
+        s.show_settings(3.5)
+        assert s.state.settings.lines[APPEARANCE].chosen == 1
+    }
+}
+
+priv fn click(mut s: Session, z: yada.canvas.Rect, t: f64) needs { yada.canvas.Native } {
+    s.mouse(.Pressed, z.x + z.l * 0.5, z.y + z.h * 0.5, 1, false, yada.themes.Theme.Gallium.setting(s.state), t)
+}
+
+test "settings: everything also works with a click, in every theme" {
+    provide { yada.canvas.Native } {
+        for th in yada.themes.all() {
+            let s = opened()
+            let z = th.setting(s.state).settings_zones
+            assert z.lines.len() == s.state.settings.lines.len() && z.options.len() == z.lines.len()
+            for i in 0..z.lines.len() {
+                assert z.options[i].len() == s.state.settings.lines[i].options.len()
+                for o in z.options[i] { assert o.x >= z.lines[i].x && o.x + o.l <= z.lines[i].x + z.lines[i].l }
+            }
+            assert z.close.l > 0.0
+        }
+        let s = opened()
+        let z = yada.themes.Theme.Gallium.setting(s.state).settings_zones
+        click(mut s, z.lines[SHORTCUT], 2.0)
+        assert s.state.settings.capturing
+        assert s.take().contains(Order.Capture { is_active: true })
+        // Elsewhere: gives up the capture, and does what was clicked.
+        click(mut s, z.options[APPEARANCE][2], 2.5)
+        assert !s.state.settings.capturing && s.state.settings.focus == APPEARANCE
+        let o = s.take()
+        assert o.contains(Order.Capture { is_active: false }) && o.contains(Order.SetAppearance { a: .Dark })
+        // Hovering changes nothing.
+        s.mouse(.Moved, z.lines[SHORTCUT].x + 5.0, z.lines[SHORTCUT].y + 5.0, 0, false, yada.themes.Theme.Gallium.setting(s.state), 2.6)
+        assert s.state.settings.focus == APPEARANCE && s.take().is_empty()
+        click(mut s, z.close, 3.0)
+        s.advance(3.3, yada.themes.Theme.Gallium.setting(s.state))
+        assert s.state.view is .Nothing
     }
 }
 
@@ -116,6 +178,11 @@ test "preferences: round trip, defaults, unreadable or unknown content" {
         assert yada.preferences.load(f).shortcut == "alt+k49"
         std.sys.Fs.write_atomic(f, "{\"shortcut\":\"alt+k3\",\"later\":1}")?
         assert yada.preferences.load(f).shortcut == "alt+k3"
+        let p = yada.preferences.Preferences {}
+        p.set_look(.Dark)
+        yada.preferences.store(f, p)?
+        assert yada.preferences.load(f).look() is .Dark
+        assert yada.preferences.Preferences { appearance: "blue" }.look() is .System
         std.sys.Fs.write_atomic(f, "{}")?
         assert yada.preferences.load(f).shortcut == ""
         std.sys.Fs.write_atomic(f, "{oops")?

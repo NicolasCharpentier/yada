@@ -1,5 +1,5 @@
-/// The "engraved" settings: the cooled dictation panel, where each setting is a line. The focused one is an
-/// ingot of polished metal; it breathes while it waits for a shortcut.
+/// The "engraved" settings: the cooled dictation panel, where each setting is a line. The focus is an ingot
+/// of polished metal that slides from line to line; it breathes while it waits for a shortcut.
 namespace yada.themes.gallium.settings
 
 const HALF_W: f32 = 210.0
@@ -29,42 +29,94 @@ priv fn metal(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, col
     t.layer("gallium.body", r, [cx, cy, dl, dh, cold, cold, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, time, if cold > 0.5 { 0.7 } else { time }, r.x, r.y, night])
 }
 
-pub fn card(e: yada.state.State) -> yada.canvas.Rect needs { yada.canvas.Native } {
+priv fn bold() -> yada.canvas.Typeface { avenir(15.0, 600.0) }
+priv fn option() -> yada.canvas.Typeface { avenir(13.5, 600.0) }
+priv fn small() -> yada.canvas.Typeface { avenir(12.0, 600.0) }
+
+const CLOSE: str = "Fermer"
+const ESC: str = "esc"
+/// Space on each side of an option.
+const OPTION_PAD: f32 = 11.0
+
+pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     let h = HEAD + LINE * e.settings.lines.len().to_f32() + FOOT
-    yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max((e.h - h) * 0.42, 12.0)), l: 2.0 * HALF_W, h: h }
+    let c = yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max((e.h - h) * 0.42, 12.0)), l: 2.0 * HALF_W, h: h }
+    let lc = yada.canvas.measure(CLOSE, small()) + yada.canvas.measure(ESC, avenir(11.0, 500.0)) + 6.0
+    let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - PAD - lc - 10.0, y: c.y + 19.0, l: lc + 20.0, h: 28.0 } }
+    for i in 0..e.settings.lines.len() {
+        let r = yada.canvas.Rect { x: c.x + EDGE, y: c.y + HEAD + i.to_f32() * LINE, l: c.l - 2.0 * EDGE, h: LINE }
+        let o: Vec<yada.canvas.Rect> = []
+        // From right to left; the pill of the last one leaves the same margin as above and below.
+        let x = r.x + r.l - 7.0
+        let n = e.settings.lines[i].options.len()
+        for k in 0..n {
+            let l = std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD)
+            x -= l
+            o.push(yada.canvas.Rect { x: x, y: r.y + 7.0, l: l, h: LINE - 14.0 })
+        }
+        o.reverse()
+        z.lines.push(r)
+        z.options.push(move o)
+    }
+    z
+}
+
+/// 1 when the mouse is well inside `r`.
+priv fn hover(e: yada.state.State, r: yada.canvas.Rect) -> f32 {
+    if !r.holds(e.mouse_x, e.mouse_y) { return 0.0 }
+    yada.curves.gentle(0.0, 5.0, std.f32.min(std.f32.min(e.mouse_x - r.x, r.x + r.l - e.mouse_x), std.f32.min(e.mouse_y - r.y, r.y + r.h - e.mouse_y)))
+}
+
+priv fn pill(mut t: yada.canvas.Canvas, r: yada.canvas.Rect, night: f32, o: f32) {
+    if o <= 0.0 { return }
+    let c = yada.canvas.hex(0x000000, o).to(yada.canvas.hex(0xFFFFFF, o), night)
+    t.flat_rect(r, 8.0, c, c)
+}
+
+/// A line's content; `ink`: 0 dark ink, 1 light ink; `o`: opacity.
+priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line, r: yada.canvas.Rect, options: Vec<yada.canvas.Rect>, ink: f32, o: f32, value: f32) needs { yada.canvas.Native } {
+    if o <= 0.0 { return }
+    let y = r.y + (LINE - 22.0) * 0.5
+    engrave(mut t, l.name, r.x + PAD - EDGE, y, bold(), 22.0, 1.0, o, ink)
+    let right = r.x + r.l - PAD + EDGE
+    for m in l.values { engrave(mut t, m.text, yada.words.half(right - yada.canvas.measure(m.text, bold())), y, bold(), 22.0, value, o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
+    for k in 0..options.len() {
+        let mark = yada.curves.sat(l.marks[k].x)
+        let z = options[k]
+        pill(mut t, z, ink, o * 0.17 * mark)
+        engrave(mut t, l.options[k], z.x + OPTION_PAD, z.y + (z.h - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * yada.curves.lerp(0.7 + 0.2 * hover(e, z), 1.0, mark), ink)
+    }
 }
 
 pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     let s = e.settings
     let n = e.dark
-    let c = card(e)
+    let z = zones(e)
+    let c = z.card
     let a = yada.curves.gentle(0.0, ENTRY, (e.t - s.opened_at).to_f32())
     if s.closed_at.is_some() { a *= 1.0 - yada.curves.gentle(0.0, OUTPUT, e.from(s.closed_at)) }
     if a <= 0.0 { return }
     if a < 1.0 { t.group(c.margin(50.0)) }
-    let cx = c.x + HALF_W
     let g = c.x + PAD
-    let right = c.x + c.l - PAD
-    metal(mut t, cx, c.y + c.h * 0.5, HALF_W, c.h * 0.5, 1.0, 0.0, n)
+    metal(mut t, c.x + HALF_W, c.y + c.h * 0.5, HALF_W, c.h * 0.5, 1.0, 0.0, n)
     metal(mut t, g + 14.0, c.y + 33.0, 13.0, 12.0, 0.0, 0.0, n)
     engrave(mut t, "Réglages", g + 38.0, c.y + 21.0, avenir(17.0, 600.0), 24.0, 1.0, 1.0, n)
+    let hc = hover(e, z.close)
+    pill(mut t, z.close, n, 0.10 * hc)
+    engrave(mut t, CLOSE, z.close.x + 10.0, z.close.y + 4.0, small(), 20.0, 1.0, 0.75 + 0.25 * hc, n)
+    engrave(mut t, ESC, z.close.x + 16.0 + yada.canvas.measure(CLOSE, small()), z.close.y + 4.0, avenir(11.0, 500.0), 20.0, 0.5, 0.65, n)
 
-    let bold = avenir(15.0, 600.0)
+    if !z.lines.is_empty() {
+        // The reflections of the ingot sway while it waits.
+        let sway = s.capture.x * std.f32.sin((e.t - s.opened_at).to_f32() * 1.9) * 0.9
+        let ingot = yada.canvas.Rect { y: z.lines[0].y + s.place.x * LINE, ..z.lines[0] }
+        t.layer("gallium.lingot", ingot.margin(14.0), [14.0, 12.0, n, s.place.x + sway])
+    }
     for i in 0..s.lines.len() {
-        let here = i == s.focus
-        let y = c.y + HEAD + i.to_f32() * LINE
-        if here {
-            // The reflections of the ingot sway while it waits.
-            let sway = s.capture.x * std.f32.sin((e.t - s.opened_at).to_f32() * 1.9) * 0.9
-            t.layer("gallium.lingot", yada.canvas.Rect { x: c.x + EDGE, y: y, l: c.l - 2.0 * EDGE, h: LINE }.margin(14.0), [14.0, 12.0, n, i.to_f32() + sway])
-        }
         // Off the ingot, the panel's ink; on it, the inverse ink.
-        let ink = if here { 1.0 - n } else { n }
-        let yt = y + (LINE - 22.0) * 0.5
-        engrave(mut t, s.lines[i].name, g, yt, bold, 22.0, 1.0, 1.0, ink)
-        for m in s.lines[i].values {
-            engrave(mut t, m.text, yada.words.half(right - yada.canvas.measure(m.text, bold)), yt, bold, 22.0, if here { 1.0 } else { 0.35 }, m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink)
-        }
+        let k = yada.curves.sat(1.0 - std.f32.abs(s.place.x - i.to_f32()) * 1.4)
+        line(e, mut t, s.lines[i], z.lines[i], z.options[i], n, 1.0 - k, 0.35)
+        line(e, mut t, s.lines[i], z.lines[i], z.options[i], 1.0 - n, k, 1.0)
     }
     let p = avenir(13.0, 500.0)
     let top = c.y + HEAD + LINE * s.lines.len().to_f32() + 14.0

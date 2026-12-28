@@ -168,6 +168,15 @@ void yp_simulated_keystroke(uint64_t host, const uint8_t *p, size_t n, uint32_t 
     }
 }
 
+// Proof: a click in our panel, in window points, through the same queue. The pointer does not move.
+void yp_simulated_click(uint64_t host, float x, float y) {
+    @autoreleasepool {
+        NSWindow *w = panel(host);
+        for (int bottom = 1; bottom >= 0; bottom--)
+            [NSApp postEvent:[NSEvent mouseEventWithType:bottom ? NSEventTypeLeftMouseDown : NSEventTypeLeftMouseUp location:NSMakePoint(x, w.frame.size.height - y) modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil eventNumber:0 clickCount:1 pressure:bottom] atStart:NO];
+    }
+}
+
 // Clipboard, for pasting into our own editing field.
 size_t yp_clipboard(uint8_t *o, size_t no) {
     @autoreleasepool {

@@ -31,11 +31,13 @@ pub struct Highlights { pub mic: yada.curves.Spring = yada.curves.Spring {}, pub
 
 pub fn Highlights.animated(f: Highlights) -> bool { f.mic.animated() || f.accessibility.animated() || f.close.animated() || f.mouse.animated() }
 
-/// The settings window: one line per setting. The focused one is changed with Enter.
+/// The settings window: one line per setting.
 @derive(Eq, Show)
 pub struct Settings {
     pub lines: Vec<Line> = []
     pub focus: u64 = 0
+    /// The focus, continuous, in lines.
+    pub place: yada.curves.Spring = yada.curves.Spring {}
     /// What to do, what went wrong. One sentence; those fading out are still there.
     pub hints: Vec<Message> = []
     /// Waiting for a combination: the keys held show up as the value.
@@ -46,9 +48,25 @@ pub struct Settings {
     pub closed_at: Option<f64> = .None
 }
 
-/// A setting. `values`: the current one, and those fading out.
+/// A setting: a free value, or a choice among `options`.
 @derive(Eq, Show)
-pub struct Line { pub name: str, pub values: Vec<Message> = [] }
+pub struct Line {
+    pub name: str
+    /// The free value, and those fading out.
+    pub values: Vec<Message> = []
+    pub options: Vec<str> = []
+    pub chosen: u64 = 0
+    /// How much each option is the chosen one, `0..1`, continuous.
+    pub marks: Vec<yada.curves.Spring> = []
+}
+
+pub fn Line.free(name: str, value: str) -> Line { Line { name: name.clone(), values: [Message { text: value.clone(), error: false, a: -100.0 }] } }
+
+pub fn Line.choice(name: str, options: Vec<str>, chosen: u64) -> Line {
+    let l = Line { name: name.clone(), options: options.clone(), chosen: chosen }
+    for i in 0..options.len() { l.marks.push(yada.curves.Spring { x: if i == chosen { 1.0 } else { 0.0 }, target: if i == chosen { 1.0 } else { 0.0 } }) }
+    l
+}
 
 /// Replaces what `v` says with a cross-fade.
 priv fn replace(mut v: Vec<Message>, text: str, error: bool, t: f64) {
@@ -64,36 +82,48 @@ priv fn current(v: Vec<Message>) -> str {
     ""
 }
 
-/// Opens on `lines` (name, value); all is there from the first frame.
-pub fn Settings.open(lines: Vec<(str, str)>, hint: str, t: f64) -> Settings {
-    let s = Settings { opened_at: t }
+/// All is there from the first frame.
+pub fn Settings.open(move lines: Vec<Line>, hint: str, t: f64) -> Settings {
+    let s = Settings { lines: move lines, opened_at: t }
     s.capture.align(0.0, t)
-    for (name, value) in lines { s.lines.push(Line { name: name.clone(), values: [Message { text: value.clone(), error: false, a: t - 1.0 }] }) }
+    s.place.align(0.0, t)
+    for i in 0..s.lines.len() { for k in 0..s.lines[i].marks.len() { s.lines[i].marks[k].t = t } }
     s.hints.push(Message { text: hint.clone(), error: false, a: t - 1.0 })
     s
 }
 
 pub fn Settings.say(mut s: Settings, hint: str, error: bool, t: f64) { replace(mut s.hints, hint, error, t) }
 
-/// Value of the focused line.
-pub fn Settings.write(mut s: Settings, value: str, t: f64) { replace(mut s.lines[s.focus].values, value, false, t) }
+/// Free value of the line `i`.
+pub fn Settings.write(mut s: Settings, i: u64, value: str, t: f64) { replace(mut s.lines[i].values, value, false, t) }
 
-pub fn Settings.value(s: Settings) -> str { current(s.lines[s.focus].values) }
+pub fn Settings.value(s: Settings, i: u64) -> str { current(s.lines[i].values) }
 
 pub fn Settings.hint(s: Settings) -> str { current(s.hints) }
 
 priv fn Settings.advance(mut s: Settings, t: f64) {
     s.capture.advance(t, 0.3, 1.0)
     s.capture.target = if s.capturing { 1.0 } else { 0.0 }
+    s.place.advance(t, 0.3, 0.86)
+    s.place.target = s.focus.to_f32()
     s.hints.retain { m => t - (m.end ?? t) < 1.0 }
-    for i in 0..s.lines.len() { s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 } }
+    for i in 0..s.lines.len() {
+        s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 }
+        for k in 0..s.lines[i].marks.len() {
+            s.lines[i].marks[k].advance(t, 0.28, 1.0)
+            s.lines[i].marks[k].target = if k == s.lines[i].chosen { 1.0 } else { 0.0 }
+        }
+    }
 }
 
 priv fn Settings.animated(s: Settings, t: f64) -> bool {
     // Waiting for keys, the line breathes.
-    if s.capturing || s.capture.animated() || s.closed_at.is_some() || t - s.opened_at < 0.5 { return true }
+    if s.capturing || s.capture.animated() || s.place.animated() || s.closed_at.is_some() || t - s.opened_at < 0.5 { return true }
     for m in s.hints { if t - m.a < 0.5 { return true } }
-    for l in s.lines { for m in l.values { if t - m.a < 0.5 { return true } } }
+    for l in s.lines {
+        for m in l.values { if t - m.a < 0.5 { return true } }
+        for m in l.marks { if m.animated() { return true } }
+    }
     false
 }
 

@@ -238,6 +238,19 @@ pub struct Zones {
     pub validate: yada.canvas.Rect = yada.canvas.Rect {}
 }
 
+/// Settings window. `options`: for each line, the place of each of its choices (none for a free value).
+@derive(Eq, Show)
+pub struct SettingsZones {
+    pub card: yada.canvas.Rect = yada.canvas.Rect {}
+    pub close: yada.canvas.Rect = yada.canvas.Rect {}
+    pub lines: Vec<yada.canvas.Rect> = []
+    pub options: Vec<Vec<yada.canvas.Rect>> = []
+}
+
+/// Light or dark: like macOS, or always the same.
+@derive(Copy, Eq, Show)
+pub enum Appearance { System, Light, Dark }
+
 /// Permissions screen: what can be chosen there.
 @derive(Copy, Eq, Show)
 pub enum PermissionAction { Mic, Accessibility, Close }

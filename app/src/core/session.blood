@@ -20,6 +20,7 @@ pub enum Order {
     Capture { is_active: bool }
     /// Then call `Session.shortcut_set` back.
     SetShortcut { combination: str }
+    SetAppearance { a: yada.contracts.Appearance }
     /// Grab Escape for "cancel", or give it back to the target app.
     Escape { is_active: bool }
 }
@@ -31,7 +32,7 @@ pub struct Setting {
     pub cadence: yada.contracts.Cadence
     pub zones: yada.contracts.Zones = yada.contracts.Zones {}
     pub permissions_zones: yada.contracts.PermissionsZones = yada.contracts.PermissionsZones {}
-    pub settings_card: yada.canvas.Rect = yada.canvas.Rect {}
+    pub settings_zones: yada.contracts.SettingsZones = yada.contracts.SettingsZones {}
 }
 
 /// Wait before Cmd+V: the clipboard settles, and the target app gets the keyboard back.
@@ -68,6 +69,7 @@ pub struct Session {
     pub app: str = ""
     /// The dictation shortcut, as the user reads it: "⌘D".
     pub shortcut: str = ""
+    pub appearance: yada.contracts.Appearance = .System
     pub orders: Vec<Order> = []
     /// Number of the current dictation; replies for the others are ignored.
     pub dictation: u64 = 0
@@ -316,7 +318,7 @@ pub fn Session.key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, r: Setting, t: 
         return
     }
     if s.state.view is .Settings {
-        s.settings_key(key, t)
+        s.settings_key(key, mods, t)
         return
     }
     if !(s.state.phase is .Editing) { return }
@@ -368,6 +370,10 @@ pub fn Session.mouse(mut s: Session, what: Mouse, x: f32, y: f32, taps: u32, shi
         let sub: Option<yada.contracts.PermissionAction> = if z.mic.holds(x, y) { .Some(.Mic) } else if z.accessibility.holds(x, y) { .Some(.Accessibility) } else if z.close.holds(x, y) { .Some(.Close) } else { .None }
         s.state.permissions.hover = sub
         if sub is .Some(a) { if what is .Pressed { s.act(a, t) } }
+        return
+    }
+    if s.state.view is .Settings {
+        if what is .Pressed { s.settings_click(x, y, r.settings_zones, t) }
         return
     }
     if !(s.state.phase is .Editing) || !(what is .Pressed | .Moved) { return }
@@ -434,18 +440,37 @@ priv fn Session.act(mut s: Session, a: yada.contracts.PermissionAction, t: f64) 
 
 // ---- Settings ---------------------------------------------------------------------------------
 
+/// The lines, in order.
+const SHORTCUT: u64 = 0
+const APPEARANCE: u64 = 1
+
 const TYPE_IT: str = "Tape ton raccourci"
 const HOW_TO_TYPE: str = "Tiens les touches, puis relâche. Échap pour annuler."
-const LOST: str = "Une autre app a réagi à cette combinaison. Clique ici, puis Entrée pour en essayer une autre."
+const LOST: str = "Une autre app a réagi à cette combinaison. Clique sur la ligne pour en essayer une autre."
 
-priv fn Session.how_to(s: Session) -> str {
+/// What the focused line is for.
+priv fn Session.help(s: Session) -> str {
+    if s.state.settings.focus == APPEARANCE {
+        return match s.appearance {
+            .System => "Clair ou sombre, comme macOS."
+            .Light => "Toujours clair, même si macOS est en sombre."
+            .Dark => "Toujours sombre, même si macOS est en clair."
+        }
+    }
     let back = if s.shortcut == yada.shortcut.FALLBACK_LABEL { "" } else { " ⌫ pour revenir à ${yada.shortcut.FALLBACK_LABEL}." }
-    "Commence et arrête la dictée. Entrée pour le changer.$back"
+    "Commence et arrête la dictée. Entrée ou clic pour changer.$back"
 }
 
 pub fn Session.show_settings(mut s: Session, t: f64) {
     if !(s.state.phase is .Idle) || s.state.view is .Settings { return }
-    s.state.settings = yada.state.Settings.open([("Raccourci", s.shortcut.clone())], s.how_to(), t)
+    let look: u64 = match s.appearance {
+        .System => 0
+        .Light => 1
+        .Dark => 2
+    }
+    s.state.settings = yada.state.Settings {}
+    let help = s.help()
+    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.choice("Apparence", ["Automatique", "Clair", "Sombre"], look)], help, t)
     s.state.view = .Settings
     s.state.appeared_at = t
     s.state.t = t
@@ -458,18 +483,74 @@ priv fn Session.stop_capture(mut s: Session) {
     s.sort_out(.Capture { is_active: false })
 }
 
-priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, t: f64) {
+/// Puts the shortcut in place back on its line.
+priv fn Session.give_up(mut s: Session, t: f64) {
+    if !s.state.settings.capturing { return }
+    s.stop_capture()
+    let now = s.shortcut.clone()
+    s.state.settings.write(SHORTCUT, now, t)
+    s.state.settings.say(s.help(), false, t)
+}
+
+priv fn Session.focus_on(mut s: Session, i: u64, t: f64) {
+    if s.state.settings.focus == i { return }
+    s.give_up(t)
+    s.state.settings.focus = i
+    s.state.settings.say(s.help(), false, t)
+}
+
+/// Takes the option `k` of the focused line. It applies at once.
+priv fn Session.choose(mut s: Session, k: u64, t: f64) {
+    let i = s.state.settings.focus
+    if s.state.settings.lines[i].chosen == k || k >= s.state.settings.lines[i].options.len() { return }
+    s.state.settings.lines[i].chosen = k
+    s.appearance = if k == 1 { .Light } else if k == 2 { .Dark } else { .System }
+    s.sort_out(.SetAppearance { a: s.appearance })
+    s.state.settings.say(s.help(), false, t)
+}
+
+priv fn Session.type_shortcut(mut s: Session, t: f64) {
+    s.state.settings.capturing = true
+    s.state.settings.write(SHORTCUT, TYPE_IT, t)
+    s.state.settings.say(HOW_TO_TYPE, false, t)
+    s.sort_out(.Capture { is_active: true })
+}
+
+priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f64) {
     if s.state.settings.capturing || s.state.settings.closed_at.is_some() { return }
+    let i = s.state.settings.focus
+    let n = s.state.settings.lines.len()
+    let options = s.state.settings.lines[i].options.len()
+    let chosen = s.state.settings.lines[i].chosen
     match key {
         .Escape => { s.state.settings.closed_at = .Some(t) }
-        .Enter | .Space => {
-            s.state.settings.capturing = true
-            s.state.settings.write(TYPE_IT, t)
-            s.state.settings.say(HOW_TO_TYPE, false, t)
-            s.sort_out(.Capture { is_active: true })
-        }
-        .Backspace | .Delete => if s.shortcut != yada.shortcut.FALLBACK_LABEL { s.sort_out(.SetShortcut { combination: yada.shortcut.FALLBACK.clone() }) }
+        .Up => if i > 0 { s.focus_on(i - 1, t) }
+        .Down => if i + 1 < n { s.focus_on(i + 1, t) }
+        .Tab => s.focus_on(if mods.shift { (i + n - 1) % n } else { (i + 1) % n }, t)
+        .Left => if options > 0 && chosen > 0 { s.choose(chosen - 1, t) }
+        .Right => if chosen + 1 < options { s.choose(chosen + 1, t) }
+        .Enter | .Space => if i == SHORTCUT { s.type_shortcut(t) } else { s.choose((chosen + 1) % options, t) }
+        .Backspace | .Delete => if i == SHORTCUT && s.shortcut != yada.shortcut.FALLBACK_LABEL { s.sort_out(.SetShortcut { combination: yada.shortcut.FALLBACK.clone() }) }
         _ => {}
+    }
+}
+
+priv fn Session.settings_click(mut s: Session, x: f32, y: f32, z: yada.contracts.SettingsZones, t: f64) {
+    if s.state.settings.closed_at.is_some() || !z.card.holds(x, y) { return }
+    if z.close.holds(x, y) {
+        s.give_up(t)
+        s.state.settings.closed_at = .Some(t)
+        return
+    }
+    // Another app may have taken the keyboard since.
+    s.sort_out(.Keyboard { is_active: true })
+    for i in 0..z.lines.len() {
+        if !z.lines[i].holds(x, y) { continue }
+        s.focus_on(i, t)
+        // A second click on the shortcut gives up.
+        if i == SHORTCUT { if s.state.settings.capturing { s.give_up(t) } else { s.type_shortcut(t) } }
+        for k in 0..z.options[i].len() { if z.options[i][k].holds(x, y) { s.choose(k, t) } }
+        return
     }
 }
 
@@ -478,19 +559,16 @@ pub fn Session.captured(mut s: Session, combination: str, label: str, whole: boo
     if !(s.state.view is .Settings) || !s.state.settings.capturing { return }
     if yada.shortcut.gives_up(combination) {
         if !whole { return }
-        s.stop_capture()
-        let now = s.shortcut.clone()
-        s.state.settings.write(now, t)
-        s.state.settings.say(s.how_to(), false, t)
+        s.give_up(t)
         return
     }
     if !whole {
-        s.state.settings.write(if label.is_empty() { TYPE_IT.clone() } else { label.clone() }, t)
+        s.state.settings.write(SHORTCUT, if label.is_empty() { TYPE_IT.clone() } else { label.clone() }, t)
         return
     }
     let problem = yada.shortcut.problem(combination, label)
     if !problem.is_empty() {
-        s.state.settings.write(TYPE_IT, t)
+        s.state.settings.write(SHORTCUT, TYPE_IT, t)
         s.state.settings.say(problem, true, t)
         return
     }
@@ -501,9 +579,7 @@ pub fn Session.captured(mut s: Session, combination: str, label: str, whole: boo
 /// The panel no longer has the keyboard: another app answered to the combination, or was clicked.
 pub fn Session.capture_lost(mut s: Session, t: f64) {
     if !s.state.settings.capturing { return }
-    s.stop_capture()
-    let now = s.shortcut.clone()
-    s.state.settings.write(now, t)
+    s.give_up(t)
     s.state.settings.say(LOST, true, t)
 }
 
@@ -511,6 +587,6 @@ pub fn Session.capture_lost(mut s: Session, t: f64) {
 pub fn Session.shortcut_set(mut s: Session, label: str, error: str, t: f64) {
     s.shortcut = label.clone()
     if !(s.state.view is .Settings) { return }
-    s.state.settings.write(label, t)
+    s.state.settings.write(SHORTCUT, label, t)
     s.state.settings.say(if error.is_empty() { "C'est retenu. Appuie sur $label pour dicter." } else { error.clone() }, !error.is_empty(), t)
 }

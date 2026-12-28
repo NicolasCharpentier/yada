@@ -159,14 +159,25 @@ pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { 
 
 const LINE_H: f32 = 48.0
 
-pub fn settings_card(e: yada.state.State) -> yada.canvas.Rect needs { yada.canvas.Native } {
+pub fn settings_zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     let h = 124.0 + LINE_H * e.settings.lines.len().to_f32()
-    yada.canvas.Rect { x: (e.l - CARD_W) * 0.5, y: (e.h - h) * 0.42, l: CARD_W, h: h }
+    let c = yada.canvas.Rect { x: (e.l - CARD_W) * 0.5, y: (e.h - h) * 0.42, l: CARD_W, h: h }
+    let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - 92.0, y: c.y + 22.0, l: 72.0, h: 28.0 } }
+    for i in 0..e.settings.lines.len() {
+        let r = yada.canvas.Rect { x: c.x + 20.0, y: c.y + 62.0 + i.to_f32() * LINE_H, l: c.l - 40.0, h: LINE_H - 8.0 }
+        let n = e.settings.lines[i].options.len()
+        let o: Vec<yada.canvas.Rect> = []
+        for k in 0..n { o.push(yada.canvas.Rect { x: r.x + r.l - 6.0 - 92.0 * (n - k).to_f32(), y: r.y + 6.0, l: 88.0, h: r.h - 12.0 }) }
+        z.lines.push(r)
+        z.options.push(move o)
+    }
+    z
 }
 
 pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     let s = e.settings
-    let c = settings_card(e)
+    let z = settings_zones(e)
+    let c = z.card
     let a = yada.curves.gentle(0.0, 0.2, (e.t - s.opened_at).to_f32())
     if s.closed_at.is_some() { a *= 1.0 - yada.curves.gentle(0.0, 0.2, e.from(s.closed_at)) }
     if a <= 0.0 { return }
@@ -175,13 +186,20 @@ pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yad
     t.text("Réglages", c.x + 24.0, c.y + 42.0, yada.canvas.Typeface { size: 20.0, weight: 700.0 }, ink(e, a))
     let p = yada.canvas.Typeface { size: 14.5, weight: 600.0 }
     for i in 0..s.lines.len() {
-        let r = yada.canvas.Rect { x: c.x + 20.0, y: c.y + 62.0 + i.to_f32() * LINE_H, l: c.l - 40.0, h: LINE_H - 8.0 }
+        let r = z.lines[i]
         let blue = yada.canvas.hex(0x3B82F6, a * if i == s.focus { 0.22 + 0.2 * s.capture.x } else { 0.0 })
         t.flat_rect(r, 12.0, blue, blue)
         t.text(s.lines[i].name, r.x + 16.0, r.y + 26.0, p, ink(e, a))
         for m in s.lines[i].values { t.text(m.text, r.x + r.l - 16.0 - yada.canvas.measure(m.text, p), r.y + 26.0, p, ink(e, a * m.presence(e.t, 0.0, 0.22, 0.44))) }
     }
     let small = yada.canvas.Typeface { size: 12.0, weight: 400.0 }
+    for i in 0..s.lines.len() { for k in 0..s.lines[i].options.len() {
+        let r = z.options[i][k]
+        let pill = yada.canvas.hex(0x808898, 0.4 * a * s.lines[i].marks[k].x)
+        t.flat_rect(r, 8.0, pill, pill)
+        yada.drawing.center(s.lines[i].options[k], small, mut t, r.x + r.l * 0.5, r.y + 18.0, ink(e, a))
+    } }
+    yada.drawing.center("Fermer", small, mut t, z.close.x + z.close.l * 0.5, z.close.y + 18.0, ink(e, a))
     for m in s.hints {
         let cut = yada.canvas.cut_text(m.text, small, c.l - 48.0)
         for i in 0..cut.len() {

@@ -5,6 +5,20 @@ namespace yada.preferences
 @derive(std.Json, Eq, Show)
 pub struct Preferences {
     pub shortcut: str = ""
+    /// "light" or "dark"; anything else follows macOS.
+    pub appearance: str = ""
+}
+
+pub fn Preferences.look(p: Preferences) -> yada.contracts.Appearance {
+    if p.appearance == "light" { .Light } else if p.appearance == "dark" { .Dark } else { .System }
+}
+
+pub fn Preferences.set_look(mut p: Preferences, a: yada.contracts.Appearance) {
+    p.appearance = match a {
+        .System => ""
+        .Light => "light"
+        .Dark => "dark"
+    }
 }
 
 /// Missing or unreadable file: the defaults.

@@ -27,6 +27,7 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 | 15 | Quit, relaunch, Ctrl+Option+D | It dictates: the choice was kept |
 | 16 | "Réglages…", Enter, Cmd+C | Refused, with the reason; it still waits. Escape keeps the shortcut in place |
 | 17 | ⌫, then Escape | Back to Cmd+D |
+| 18 | "Réglages…", with the mouse: "Clair", "Sombre", "Automatique", then "Fermer" | The window changes at once; "Automatique" goes back to the appearance of macOS |
 
 Cmd+V is sent with the physical V key: right on AZERTY and QWERTY, wrong on Dvorak and Bépo.
 

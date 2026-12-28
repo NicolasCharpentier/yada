@@ -27,6 +27,7 @@ pub extern service Panel {
     fn capture(is_active: u32) = "yp_capture"
     fn shortcut_simulate() = "yp_shortcut_simulate"
     fn simulated_keystroke(host: u64, s: [u8], code: u32, mods: u64) = "yp_simulated_keystroke"
+    fn simulated_click(host: u64, x: f32, y: f32) = "yp_simulated_click"
     fn clipboard(mut o: [u8]) -> u64 = "yp_clipboard"
 }
 

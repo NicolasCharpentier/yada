@@ -127,12 +127,12 @@ own coordinates: the theme believes it draws on a small screen.
 
 ## Settings
 
-“Réglages…” in the menu, then the keyboard only: Enter changes, ⌫ puts the default back, Escape closes. One
-setting for now, the shortcut. Choices take effect at once and are kept in `settings.json`, in the data folder
+“Réglages…” in the menu, then ↑ ↓ to move, ← → or Enter to change, ⌫ to put the default shortcut back, Escape
+to close; a click does the same. Two settings for now: the shortcut, and the appearance (like macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
 (`src/core/preferences.blood`); an empty value means "the default".
 
-Behavior and drawing are apart: `Session` fills `State.settings` (lines, values, hints), and a theme only draws
-that. To add a setting: a field in `Preferences`, a line in `Session.show_settings`, an `Order` that `app.blood`
+Behavior and drawing are apart: `Session` fills `State.settings` (lines, values or options, hints), and a theme only draws
+that and says where things are (`settings_zones`). To add a setting: a field in `Preferences`, a line in `Session.show_settings` and what it does in `Session.choose`, an `Order` that `app.blood`
 carries out. Themes have nothing to change.
 
 - A shortcut is stored by the place of its key ("ctrl+alt+k2"), so it survives a change of keyboard layout. On
@@ -152,7 +152,7 @@ pub fn zones(e: yada.state.State) -> yada.contracts.Zones       // what catches 
 pub fn draw_permissions(e, mut t)                               // first launch
 pub fn permissions_zones(e) -> yada.contracts.PermissionsZones
 pub fn draw_settings(e, mut t)                                  // the settings window
-pub fn settings_card(e) -> yada.canvas.Rect                     // its place
+pub fn settings_zones(e) -> yada.contracts.SettingsZones        // what can be clicked in it
 pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets, optional
 ```
 

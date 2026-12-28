@@ -26,7 +26,7 @@ priv fn Checks.say(mut p: Checks, what: str, ok: bool) needs { yada.bridge.Threa
 pub fn Checks.code(p: Checks) -> u8 { if p.failures > 0 { 1 } else if p.ignores > 0 { 2 } else { 0 } }
 
 /// Returns true when everything is done.
-pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64) -> bool needs { yada.bridge.Thread, yada.bridge.Panel, yada.system.Native } {
+pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64) -> bool needs { yada.bridge.Thread, yada.bridge.Panel, yada.system.Native, yada.canvas.Native } {
     if !p.running || host == 0 { return false }
     if p.a == 0.0 { p.a = t + 0.5 }
     p.images += 1
@@ -68,7 +68,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         p.say("“Réglages…” in the menu", yada.system.Native.menu_click("settings") != 0)
         p.a = t + 0.8
     } else if p.stage == 6 {
-        p.say("settings open, on ${s.shortcut}", e.view is .Settings && e.settings.value() == s.shortcut)
+        p.say("settings open, on ${s.shortcut}", e.view is .Settings && e.settings.value(0) == s.shortcut)
         if yada.bridge.Panel.has_keyboard(host) == 0 && yada.bridge.Panel.locked() != 0 {
             p.ignores += 1
             yada.bridge.log("UNVERIFIABLE choosing a shortcut: the screen is locked, macOS keeps the keyboard")
@@ -80,18 +80,40 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         // Ctrl+Option+Shift+F19, that nobody uses: it is really set, for a second.
         yada.bridge.Panel.simulated_keystroke(host, "", 80, 0xE0000)
     } else if p.stage == 8 {
-        p.say("combination typed, then set: ${s.shortcut}", !e.settings.capturing && s.shortcut == "⌃⌥⇧F19" && e.settings.value() == s.shortcut)
+        p.say("combination typed, then set: ${s.shortcut}", !e.settings.capturing && s.shortcut == "⌃⌥⇧F19" && e.settings.value(0) == s.shortcut)
         yada.bridge.Panel.shortcut_simulate()
         p.a = t + 0.8
     } else if p.stage == 9 {
         p.say("the new shortcut dictates, and closes the settings (${e.phase})", e.view is .Dictation && e.phase is .Listening | .Dictation)
         let _ = yada.system.Native.menu_click("cancel")
         p.a = t + 0.8
-    } else {
+    } else if p.stage == 10 {
         p.say("cancelled, keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
+        let _ = yada.system.Native.menu_click("settings")
+        p.a = t + 0.8
+    } else if p.stage == 11 {
+        p.click(s, host, 2)
+        p.a = t + 0.8
+    } else if p.stage == 12 {
+        p.say("click on “Sombre” → dark (${e.dark})", s.appearance is .Dark && e.dark > 0.9)
+        p.click(s, host, 1)
+        p.a = t + 0.8
+    } else if p.stage == 13 {
+        p.say("click on “Clair” → light (${e.dark})", s.appearance is .Light && e.dark < 0.1)
+        let z = yada.themes.FALLBACK.settings_zones(e).close
+        yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
+        p.a = t + 0.8
+    } else {
+        p.say("click on “Fermer” → closed, keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
         return p.finish()
     }
     false
+}
+
+/// Clicks on a choice of the appearance.
+priv fn Checks.click(p: Checks, s: yada.session.Session, host: u64, k: u64) needs { yada.bridge.Panel, yada.canvas.Native } {
+    let z = yada.themes.FALLBACK.settings_zones(s.state).options[1][k]
+    yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
 }
 
 priv fn Checks.finish(p: Checks) -> bool needs { yada.bridge.Thread } {

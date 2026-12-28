@@ -19,5 +19,5 @@ From `app/`, with `export PATH="$HOME/.blood/bin:$PATH"`:
   `dernieres-dictees.json` with their keys, `Caches/yada/modeles`.
 - A theme is a pure function of `State`: same state, same frame. No hidden memory.
 - `Session` is pure too: behaviors are tested without a window.
-- The settings interface is driven by keyboard, never by mouse.
+- The settings interface is keyboard first: everything works without a mouse, and a click does the same.
 - Never commit personal recordings, transcripts, or anything from `~/Library/Application Support/yada/`.

@@ -77,11 +77,10 @@ pub fn Theme.draw_settings(th: Theme, e: yada.state.State, mut t: yada.canvas.Ca
     }
 }
 
-/// Where the settings window is: it keeps the mouse from the apps underneath.
-pub fn Theme.settings_card(th: Theme, e: yada.state.State) -> yada.canvas.Rect needs { yada.canvas.Native } {
+pub fn Theme.settings_zones(th: Theme, e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     match th {
-        .Base => yada.themes.base.settings_card(e)
-        .Gallium => yada.themes.gallium.settings.card(e)
+        .Base => yada.themes.base.settings_zones(e)
+        .Gallium => yada.themes.gallium.settings.zones(e)
     }
 }
 
@@ -113,7 +112,7 @@ pub fn Theme.interface(th: Theme, e: yada.state.State, mut v: ui.View<yada.Msg>)
 /// Everything the state machine needs to know about the theme at this instant.
 pub fn Theme.setting(th: Theme, e: yada.state.State) -> yada.session.Setting needs { yada.canvas.Native } {
     let r = yada.session.Setting { layout: th.layout(), cadence: th.cadence() }
-    if e.view is .Permissions { r.permissions_zones = th.permissions_zones(e) } else if e.view is .Settings { r.settings_card = th.settings_card(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
+    if e.view is .Permissions { r.permissions_zones = th.permissions_zones(e) } else if e.view is .Settings { r.settings_zones = th.settings_zones(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
     r
 }
 
