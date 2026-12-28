@@ -80,6 +80,9 @@ pub fn Settings.options(r: Settings, draft: str, owns: u32) -> Options {
     }
 }
 
+/// The two model files.
+pub fn Settings.files(r: Settings) -> Vec<str> { [r.preview.clone(), r.final.clone()] }
+
 /// The short message if a file is missing, "" otherwise.
 pub fn Settings.missed(r: Settings) -> str needs { yada.engine.Native } {
     let a = yada.engine.Native.exists(r.preview) == 0

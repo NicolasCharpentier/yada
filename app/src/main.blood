@@ -138,6 +138,7 @@ pub fn main() -> u8 {
             tracked: std.sys.Env.var("YADA_SMOOTHNESS").is_some()
             welcome: !fake
             checks: checks
+            models: if fake { [] } else { yada.engine.settings.from_env("$home/Library/Caches/yada/modeles").files() }
             trial: if wav.is_empty() { "" } else { value(args, "--trial") ?? "" }
             trial_after: real(value(args, "--after"), 1.0)
             reload: args.contains("--reload")

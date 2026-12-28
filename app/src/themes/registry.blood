@@ -69,7 +69,7 @@ pub fn Theme.draw(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) nee
     }
 }
 
-/// Draws the permissions screen (`e.permissions`).
+/// Draws the setup page (`e.permissions`).
 pub fn Theme.draw_permissions(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     match th {
         .Base => yada.themes.base.draw_permissions(e, mut t)
@@ -122,7 +122,8 @@ pub fn Theme.interface(th: Theme, e: yada.state.State, mut v: ui.View<yada.Msg>)
 /// Everything the state machine needs to know about the theme at this instant.
 pub fn Theme.setting(th: Theme, e: yada.state.State) -> yada.session.Setting needs { yada.canvas.Native } {
     let r = yada.session.Setting { layout: th.layout(), cadence: th.cadence() }
-    if e.view is .Permissions { r.permissions_zones = th.permissions_zones(e) } else if e.view is .Settings { r.settings_zones = th.settings_zones(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
+    if e.setup() { r.permissions_zones = th.permissions_zones(e) }
+    if e.view is .Permissions {} else if e.view is .Settings { r.settings_zones = th.settings_zones(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
     r
 }
 
@@ -137,7 +138,8 @@ pub fn Theme.show(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) nee
     match e.view {
         .Nothing => {}
         .Dictation => {
-            // Dictation started from the permissions screen: that one finishes withdrawing underneath.
+            // A trial, over the setup page; or a dictation started while it was withdrawing.
+            if e.permissions.trial { th.draw_permissions(e, mut t) }
             if e.permissions.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_permissions(e, mut t) } }
             if e.settings.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_settings(e, mut t) } }
             th.draw(e, mut t)

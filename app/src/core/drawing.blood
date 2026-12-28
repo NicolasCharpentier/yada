@@ -95,12 +95,18 @@ pub fn center(s: str, typeface: yada.canvas.Typeface, mut t: yada.canvas.Canvas,
     t.text(s, yada.words.half(cx - yada.canvas.measure(s, typeface) * 0.5), y, typeface, ink)
 }
 
-// ---- Texts shared by the permissions screens --------------------------------------------------
+// ---- Texts shared by the setup pages ----------------------------------------------------------
 
-pub const PERM_TITLE: str = "Avant de commencer"
-pub const PERM_MIC: str = "Micro"
-pub const PERM_MIC_HELP: str = "Pour t'écouter. L'audio reste sur ce Mac."
-pub const PERM_AX: str = "Accessibilité"
-pub const PERM_AX_HELP: str = "Pour trouver ton curseur et y écrire le texte."
-pub const PERM_CLOSE: str = "Plus tard"
-pub const PERM_DONE: str = "Commencer"
+pub const PERM_MIC: str = "Microphone"
+pub const PERM_MIC_HELP: str = "To hear you. Audio never leaves this Mac."
+pub const PERM_AX: str = "Accessibility"
+pub const PERM_AX_HELP: str = "To find your cursor and paste your text there. macOS calls it “controlling your computer”: Yada does nothing more. Without it, you paste by hand."
+pub const PERM_MODELS: str = "Speech models"
+pub const PERM_LATER: str = "Later"
+pub const PERM_DONE: str = "Done"
+pub const PERM_SETTINGS: str = "Open settings"
+
+pub fn mic_help(p: yada.state.Permissions) -> str { if p.waiting == .Some(.Mic) { "Turn on Yada in the list that just opened." } else if p.mic is .Refused { "Turned off in System Settings." } else { PERM_MIC_HELP.clone() } }
+pub fn mic_button(p: yada.state.Permissions) -> str { if p.mic is .Refused { "Open System Settings" } else { "Allow" } }
+pub fn accessibility_help(p: yada.state.Permissions) -> str { if p.waiting == .Some(.Accessibility) { "Turn on Yada in the list that just opened. This page moves on by itself." } else { PERM_AX_HELP.clone() } }
+pub fn models_help(p: yada.state.Permissions) -> str { if p.models { "Ready, on this Mac." } else { "Not on this Mac yet. The README says how to get them." } }

@@ -10,9 +10,11 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 
 | | Do | You should see |
 |---|---|---|
-| 1 | Launch the app | The permissions screen; an icon in the menu bar |
-| 2 | Enter on "Microphone", accept | The line turns to "✓ Autorisé" |
-| 3 | Enter on "Accessibilité", enable Yada in Settings | "✓ Autorisée" within a second, without relaunching; the screen closes by itself a second later |
+| 1 | Launch the app | The setup page; an icon in the menu bar |
+| 2 | Enter on "Allow", accept the microphone | Its ring turns into a green tick, and the metal button slides to Accessibility |
+| 3 | Enter, enable Yada in System Settings | The page steps aside, then a tick within a second, without relaunching. It says "Yada is ready" and stays open |
+| 3b | Still on the page: Cmd+D, a sentence, Cmd+D, Enter | The drop flies into the field of the page, and your sentence is there. Nothing reaches the other apps nor "Dernières dictées". Escape closes the page |
+| 3c | Turn the microphone off for Yada in System Settings (macOS may relaunch it), then Cmd+D | The page is back: "Yada can’t hear you", with a button to System Settings |
 | 4 | Copy an image. Cursor in an empty TextEdit document, Cmd+D, speak | The droplet appears at once. At most "Chargement…" for a second or two, then your words, including those said while loading |
 | 5 | Quit, relaunch and dictate within the second. During "Chargement…", Escape | The overlay closes, nothing is pasted, and Escape works again in the target app |
 | 6 | Cmd+D, type a word with **ê** (dead key ^ then e), then Enter | The text can be edited, then lands in TextEdit. Cmd+V then pastes **your image** |

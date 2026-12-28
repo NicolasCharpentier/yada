@@ -152,14 +152,14 @@ test "words keep their place in editing and on sending" {
     }
 }
 
-test "microphone refused: the message shows, the shortcut closes it" {
-    let s = ready()
-    s.mic = .Refused
-    s.toggle(1.0)
-    assert !s.state.error.is_empty() && s.state.error_at == .Some(1.0)
-    for o in s.take() { assert !(o is .Engine { .. }) }
-    s.toggle(2.0)
-    assert s.state.phase is .Cancellation
+test "microphone refused, or models missing: the setup page opens" {
+    for mic in [true, false] {
+        let s = ready()
+        if mic { s.mic = .Refused } else { s.installed = false }
+        s.toggle(1.0)
+        assert s.state.view is .Permissions
+        for o in s.take() { assert !(o is .Engine { .. }) }
+    }
 }
 
 test "resuming keeps the edited text" {
@@ -182,37 +182,114 @@ test "a microphone never requested opens the permissions" {
     for o in s.take() { assert !(o is .Engine { .. }) }
 }
 
-test "the permissions screen closes once everything is granted" {
+test "setup page: it follows what is granted, and stays until closed" {
     provide { yada.canvas.Native } {
         let s = Session.new()
         let r = yada.themes.Theme.Base.setting(s.state)
         s.show_permissions(1.0)
+        assert s.state.permissions.choice is .Mic && s.state.permissions.title() == "Set up Yada"
         s.permissions(.Granted, false, 2.0)
-        s.advance(9.0, r)
+        assert s.state.permissions.choice is .Accessibility && s.state.permissions.title() == "Set up Yada"
+        s.key(.Enter, ui.Mods {}, r, 3.0)
+        assert s.take().contains(Order.RequestAccessibility)
+        assert s.state.permissions.waiting == .Some(.Accessibility)
+        s.permissions(.Granted, true, 4.0)
+        assert s.state.permissions.waiting.is_none() && s.state.permissions.choice is .Close
+        assert s.state.permissions.title() == "Yada is ready"
+        s.advance(60.0, r)
         assert s.state.view is .Permissions
-        s.permissions(.Granted, true, 10.0)
-        s.advance(10.5, r)
-        assert s.state.permissions.closed_at.is_none()
-        s.advance(11.5, r)
-        assert s.state.permissions.closed_at.is_some()
+        s.key(.Escape, ui.Mods {}, r, 61.0)
         let _ = s.take()
-        s.advance(12.0, r)
+        s.advance(62.0, r)
         assert s.state.view is .Nothing
         assert s.take() == [Order.Keyboard { is_active: false }]
     }
 }
 
-test "shortcut during the permissions: the keyboard is given back before looking up the caret" {
-    let s = Session.new()
+test "setup page: it says what is broken" {
+    let s = ready()
+    s.mic = .Refused
     s.show_permissions(1.0)
-    s.permissions(.Granted, false, 2.0)
-    let _ = s.take()
-    s.toggle(3.0)
-    assert s.state.view is .Dictation
-    let o = s.take()
-    assert o.len() == 3
-    assert o[1] == Order.Keyboard { is_active: false }
-    assert o[2] is .Locate
+    assert s.state.permissions.title() == "Yada can’t hear you"
+    let s = ready()
+    s.accessibility = false
+    s.show_permissions(1.0)
+    assert s.state.permissions.title() == "Yada can’t type into your apps"
+    let s = ready()
+    s.installed = false
+    s.show_permissions(1.0)
+    assert s.state.permissions.hint().contains("models")
+    s.set_installed(true, 2.0)
+    assert s.state.permissions.title() == "Yada is ready"
+}
+
+test "setup page: the settings take its place" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        let r = yada.themes.Theme.Base.setting(s.state)
+        s.show_permissions(1.0)
+        s.key(.Left, ui.Mods {}, r, 2.0)
+        s.key(.Enter, ui.Mods {}, r, 2.1)
+        assert s.take().contains(Order.OpenSettings)
+        s.show_settings(2.1)
+        assert s.state.view is .Settings
+    }
+}
+
+test "setup page: a trial dictation lands in its field, and nowhere else" {
+    provide { yada.canvas.Native } {
+        // Without Accessibility: it is not needed here.
+        let s = ready()
+        s.accessibility = false
+        s.show_permissions(1.0)
+        let _ = s.take()
+        s.toggle(2.0)
+        assert s.state.view is .Dictation && s.state.permissions.trial
+        for o in s.take() { assert !(o is .Locate) && !(o is .Keyboard { .. }) }
+        s.toggle(3.0)
+        s.said(.Stopped { text: "Bonjour", duration_s: 1.0 }, 3.2)
+        s.a(3.3)
+        assert s.state.target.is_some()
+        s.key(.Enter, ui.Mods {}, yada.themes.Theme.Base.setting(s.state), 4.0)
+        s.a(4.9)
+        s.a(5.0)
+        assert s.state.permissions.text() == "Bonjour"
+        assert s.state.view is .Permissions && !s.state.permissions.trial
+        assert s.state.permissions.hint().contains("⌘V")
+        for o in s.take() { assert !(o is .Paste { .. }) && !(o is .Hold { .. }) && !(o is .Copy { .. }) && o != Order.Keyboard { is_active: false } }
+        // The next real dictation goes to the target app again.
+        s.key(.Escape, ui.Mods {}, yada.themes.Theme.Base.setting(s.state), 6.0)
+        s.a(6.5)
+        s.toggle(7.0)
+        assert !s.state.permissions.trial && s.take().contains(Order.Locate)
+    }
+}
+
+test "setup page: Escape cancels the trial and keeps the page" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        s.show_permissions(1.0)
+        s.toggle(2.0)
+        s.key(.Escape, ui.Mods {}, yada.themes.Theme.Base.setting(s.state), 2.5)
+        assert s.state.phase is .Cancellation
+        s.a(3.0)
+        assert s.state.view is .Permissions && s.state.permissions.closed_at.is_none()
+    }
+}
+
+test "shortcut while the setup page withdraws: the keyboard is given back before looking up the caret" {
+    provide { yada.canvas.Native } {
+        let s = ready()
+        s.show_permissions(1.0)
+        s.key(.Escape, ui.Mods {}, yada.themes.Theme.Base.setting(s.state), 2.9)
+        let _ = s.take()
+        s.toggle(3.0)
+        assert s.state.view is .Dictation && !s.state.permissions.trial
+        let o = s.take()
+        assert o.len() == 3
+        assert o[1] == Order.Keyboard { is_active: false }
+        assert o[2] is .Locate
+    }
 }
 
 // ---- Loading ------------------------------------------------------------------------------

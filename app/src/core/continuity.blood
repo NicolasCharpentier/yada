@@ -22,7 +22,6 @@ priv fn Gap.note(mut e: Gap, v: f32, what: str) {
 priv fn opacity(t: yada.canvas.Trace) -> f32 {
     let p = t.p
     if t.name == "gallium.engraved" { return t.veil * p[1] * p[3] }
-    if t.name == "gallium.ink" { return t.veil * p[3] }
     t.veil * p[3] * p[24] * p[25]
 }
 

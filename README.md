@@ -6,7 +6,7 @@ the screen. Say "stop" to review them, or "valide" to send them straight to the 
 - **Live text.** A streaming model shows words as you speak; a more precise one rereads each sentence.
 - **Local.** Audio and text never leave your Mac.
 - **Opinionated.** Few settings, strong defaults, keyboard first.
-- **French and English**, even mixed. The interface is in French for now.
+- **French and English**, even mixed. The interface is moving from French to English.
 
 > Work in progress. There is no installer yet: you build it from source, on an Apple Silicon Mac with
 > macOS 15 or later.

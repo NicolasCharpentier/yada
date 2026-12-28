@@ -32,8 +32,10 @@ pub struct Options {
     pub offscreen: bool
     /// Smoothness report at the end of each dictation.
     pub tracked: bool
-    /// Show the permissions screen at startup if any is missing.
+    /// Show the setup page at startup if anything is missing.
     pub welcome: bool
+    /// The two model files; empty: nothing to check.
+    pub models: Vec<str> = []
     /// Run the checks, then quit.
     pub checks: bool
     /// Gesture to try on a WAV before quitting (`yada.dictation_trial`); empty: none.
@@ -161,7 +163,7 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
             .FindScreen => {
                 v.screen = yada.bridge.pointer_screen()
                 let e = v.screen
-                v.session.settle(e)
+                v.session.settle(e, 40.0)
             }
             // The demo never takes the keyboard: the user keeps typing elsewhere.
             .Keyboard { .. } if demo => {}
@@ -182,6 +184,10 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
             .Escape { is_active } => yada.system.Native.escape(if is_active { 1 } else { 0 })
             .RequestMic => yada.contracts.System.request_mic()
             .RequestAccessibility => yada.contracts.System.request_accessibility()
+            .OpenSettings => {
+                v.session.inputs = yada.contracts.System.inputs()
+                v.session.show_settings(t)
+            }
             .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } | .SetInput { .. } if demo => {}
             .Capture { is_active } => {
                 yada.contracts.System.capture(is_active)
@@ -243,7 +249,7 @@ priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
 priv fn prepare(th: yada.themes.Theme, host: u64, e: yada.contracts.Screen, mut canvas: yada.canvas.Canvas) needs { yada.canvas.Native, yada.bridge.Thread } {
     let start = yada.bridge.Thread.now()
     for folder in th.shaders() { yada.canvas.Native.prepare(folder) }
-    for name in ["loading", "dictation", "editing", "sending", "copied", "error", "permissions", "permissions-granted", "settings"] {
+    for name in ["loading", "dictation", "editing", "sending", "copied", "error", "permissions", "permissions-granted", "permissions-trial", "settings"] {
         if yada.scenes.scene(name) is .Some(sc) {
             let s = yada.scenes.replay(sc, th, e.l, e.h, false, sc.a)
             th.paint(s.state, mut canvas)
@@ -333,7 +339,8 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             yada.engine.Native.interface_ready()
             if o.outlet != 0 { yada.outlet.Native.open(o.outlet, o.outlet_file) }
             yada.bridge.log("ready · theme ${v.theme.id()} · ${o.shortcut} · mic ${v.session.mic} · accessibility ${v.session.accessibility} · appearance ${v.session.appearance} · input ${if v.session.input.id.is_empty() { "like macOS" } else { v.session.input.name.clone() }}")
-            if o.welcome && (!v.session.accessibility || !(v.session.mic is .Granted)) { v.session.show_permissions(t) }
+            v.session.installed = installed(o.models)
+            if o.welcome && (!v.session.accessibility || !(v.session.mic is .Granted) || !v.session.installed) { v.session.show_permissions(t) }
         }
 
         // Appearance and permissions: read again twice a second.
@@ -348,6 +355,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             if o.dark is .Some(d) { dark = d }
             night_aim = if dark { 1.0 } else { 0.0 }
             if !o.demo { v.session.permissions(yada.contracts.System.mic(), yada.contracts.System.accessibility(), t) }
+            if v.session.state.view is .Permissions { v.session.set_installed(installed(o.models), t) }
             // A microphone plugged in or out shows up by itself.
             if v.session.state.view is .Settings && !o.demo { v.session.set_inputs(yada.contracts.System.inputs(), t) }
             if o.reload { let _ = yada.canvas.Native.reload() }
@@ -362,6 +370,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 .Toggle if outlet.active() => yada.outlet.Native.beep()
                 .Toggle => {
                     v.session.mic = yada.contracts.System.mic()
+                    v.session.set_installed(installed(o.models), t)
                     v.session.toggle(t)
                 }
                 .CancelDictation => v.session.cancel(t)
@@ -447,6 +456,11 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
     if trial.is_active() { trial.code() } else { std.num.max(checks.code(), measure.code()) }
 }
 
+priv fn installed(models: Vec<str>) -> bool needs { yada.engine.Native } {
+    for m in models { if yada.engine.Native.exists(m) == 0 { return false } }
+    true
+}
+
 /// The mouse is only captured where the theme says so.
 priv fn publish_zones(v: LiveOne, host: u64) needs { yada.canvas.Native, yada.bridge.Panel } {
     let r = v.theme.setting(v.session.state)
@@ -455,5 +469,7 @@ priv fn publish_zones(v: LiveOne, host: u64) needs { yada.canvas.Native, yada.br
         .Settings => r.settings_zones.card
         _ => r.zones.panel
     }
-    if z.l > 0.0 { yada.bridge.Panel.zones(host, [z.x, z.y, z.l, z.h]) } else { yada.bridge.Panel.zones(host, []) }
+    // During a trial, a click on the page must not reach the app behind it.
+    let page = r.permissions_zones.card
+    if v.session.state.permissions.trial && page.l > 0.0 { yada.bridge.Panel.zones(host, [z.x, z.y, z.l, z.h, page.x, page.y, page.l, page.h]) } else if z.l > 0.0 { yada.bridge.Panel.zones(host, [z.x, z.y, z.l, z.h]) } else { yada.bridge.Panel.zones(host, []) }
 }

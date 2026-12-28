@@ -106,28 +106,31 @@ pub fn zones(e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Na
     zones_in(yada.canvas.Rect { x: f.cx - f.dl, y: f.cy - f.dh, l: 2.0 * f.dl, h: 2.0 * f.dh }, f.row)
 }
 
-// ---- Permissions ------------------------------------------------------------------------------
+// ---- Setup page -------------------------------------------------------------------------------
 
 const CARD_W: f32 = 440.0
-const CARD_H: f32 = 268.0
+const CARD_H: f32 = 410.0
 
 pub fn permissions_zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } {
-    let c = yada.canvas.Rect { x: (e.l - CARD_W) * 0.5, y: (e.h - CARD_H) * 0.42, l: CARD_W, h: CARD_H }
+    let x = (e.l - CARD_W) * 0.5
+    let c = yada.canvas.Rect { x: yada.curves.lerp(x, std.f32.min(x, 24.0), e.permissions.aside.x), y: std.f32.max((e.h - CARD_H) * 0.32, 12.0), l: CARD_W, h: CARD_H }
     yada.contracts.PermissionsZones {
         card: c
-        mic: yada.canvas.Rect { x: c.x + 20.0, y: c.y + 64.0, l: c.l - 40.0, h: 62.0 }
-        accessibility: yada.canvas.Rect { x: c.x + 20.0, y: c.y + 134.0, l: c.l - 40.0, h: 62.0 }
+        mic: yada.canvas.Rect { x: c.x + 20.0, y: c.y + 64.0, l: c.l - 40.0, h: 58.0 }
+        accessibility: yada.canvas.Rect { x: c.x + 20.0, y: c.y + 128.0, l: c.l - 40.0, h: 92.0 }
+        settings: yada.canvas.Rect { x: c.x + c.l - 260.0, y: c.y + c.h - 50.0, l: 124.0, h: 32.0 }
         close: yada.canvas.Rect { x: c.x + c.l - 128.0, y: c.y + c.h - 50.0, l: 108.0, h: 32.0 }
+        field: yada.canvas.Rect { x: c.x + 36.0, y: c.y + 310.0, l: c.l - 72.0, h: 20.0 }
     }
 }
 
-priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, r: yada.canvas.Rect, title: str, help: str, state: str, highlight: f32, alpha: f32) needs { yada.canvas.Native } {
+priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, r: yada.canvas.Rect, title: str, says: Vec<yada.state.Message>, state: str, highlight: f32, alpha: f32) needs { yada.canvas.Native } {
     let background = yada.canvas.hex(0x808898, 0.12 * alpha).to(yada.canvas.hex(0x3B82F6, 0.22 * alpha), highlight)
     t.flat_rect(r, 12.0, background, background, 1.5, yada.canvas.hex(0x3B82F6, alpha * highlight))
-    t.text(title, r.x + 16.0, r.y + 26.0, yada.canvas.Typeface { size: 14.5, weight: 600.0 }, ink(e, alpha))
-    t.text(help, r.x + 16.0, r.y + 45.0, yada.canvas.Typeface { size: 12.0, weight: 400.0 }, ink(e, 0.6 * alpha))
+    t.text(title, r.x + 16.0, r.y + 25.0, yada.canvas.Typeface { size: 14.5, weight: 600.0 }, ink(e, alpha))
+    for m in says { let _ = yada.drawing.paragraph(m.text, yada.canvas.Typeface { size: 12.0, weight: 400.0 }, 15.0, r.l - 32.0, mut t, r.x + 16.0, r.y + 32.0, ink(e, 0.6 * alpha * m.presence(e.t, 0.0, 0.2, 0.4))) }
     let p = yada.canvas.Typeface { size: 12.5, weight: 600.0 }
-    t.text(state, r.x + r.l - 16.0 - yada.canvas.measure(state, p), r.y + 26.0, p, ink(e, alpha))
+    t.text(state, r.x + r.l - 16.0 - yada.canvas.measure(state, p), r.y + 25.0, p, ink(e, alpha))
 }
 
 pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
@@ -140,19 +143,21 @@ pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { 
     t.cast_shadow(z.card, 22.0, 40.0, yada.canvas.hex(0x000000, 0.35 * a))
     let background = yada.canvas.hex(0xF7F8FA, a).to(yada.canvas.hex(0x1B1D23, a), e.dark)
     t.flat_rect(z.card, 22.0, background, background, 1.0, yada.canvas.hex(0x808898, 0.35 * a))
-    t.text(yada.drawing.PERM_TITLE, z.card.x + 24.0, z.card.y + 42.0, yada.canvas.Typeface { size: 20.0, weight: 700.0 }, ink(e, a))
-    let mic = match p.mic {
-        .Granted => "Autorisé ✓"
-        .Refused => "Refusé · Réglages"
-        .NotRequested => "Autoriser"
-    }
-    line(e, mut t, z.mic, yada.drawing.PERM_MIC, yada.drawing.PERM_MIC_HELP, mic, p.highlights.mic.x, a)
-    line(e, mut t, z.accessibility, yada.drawing.PERM_AX, yada.drawing.PERM_AX_HELP, if p.accessibility { "Autorisée ✓" } else { "Autoriser" }, p.highlights.accessibility.x, a)
-    let blue = yada.canvas.hex(0x808898, 0.35 * a).to(yada.canvas.hex(0x3B82F6, a), p.highlights.close.x)
-    t.flat_rect(z.close, 10.0, blue, blue)
-    let word = if p.all() { yada.drawing.PERM_DONE } else { yada.drawing.PERM_CLOSE }
-    yada.drawing.center(word, yada.canvas.Typeface { size: 13.5, weight: 600.0 }, mut t, z.close.x + z.close.l * 0.5, z.close.y + 21.0, ink(e, a))
+    for m in p.titles { t.text(m.text, z.card.x + 24.0, z.card.y + 42.0, yada.canvas.Typeface { size: 20.0, weight: 700.0 }, ink(e, a * m.presence(e.t, 0.0, 0.2, 0.4))) }
+    line(e, mut t, z.mic, yada.drawing.PERM_MIC, p.mic_says, if p.mic is .Granted { "✓" } else { yada.drawing.mic_button(p) }, p.highlight(.Mic), a)
+    line(e, mut t, z.accessibility, yada.drawing.PERM_AX, p.accessibility_says, if p.accessibility { "✓" } else { "Allow" }, p.highlight(.Accessibility), a)
+    line(e, mut t, yada.canvas.Rect { y: z.accessibility.y + 98.0, h: 54.0, ..z.mic }, yada.drawing.PERM_MODELS, p.models_say, if p.models { "✓" } else { "" }, 0.0, a)
+    for m in p.hints { t.text(m.text, z.field.x, z.field.y - 12.0, yada.canvas.Typeface { size: 12.5, weight: 400.0 }, ink(e, 0.6 * a * m.presence(e.t, 0.0, 0.2, 0.4))) }
+    for m in p.typed { if !m.text.is_empty() { let _ = yada.drawing.paragraph(m.text, yada.canvas.Typeface { size: 14.0, weight: 500.0 }, 19.0, z.field.l, mut t, z.field.x, z.field.y, ink(e, a * m.presence(e.t, 0.0, 0.12, 0.2))) } }
+    foot(e, mut t, z.settings, yada.drawing.PERM_SETTINGS, p.highlight(.Settings), a)
+    foot(e, mut t, z.close, if p.can_try() { yada.drawing.PERM_DONE } else { yada.drawing.PERM_LATER }, p.highlight(.Close), a)
     t.without_transform()
+}
+
+priv fn foot(e: yada.state.State, mut t: yada.canvas.Canvas, r: yada.canvas.Rect, word: str, highlight: f32, a: f32) needs { yada.canvas.Native } {
+    let blue = yada.canvas.hex(0x808898, 0.35 * a).to(yada.canvas.hex(0x3B82F6, a), highlight)
+    t.flat_rect(r, 10.0, blue, blue)
+    yada.drawing.center(word, yada.canvas.Typeface { size: 13.5, weight: 600.0 }, mut t, r.x + r.l * 0.5, r.y + 21.0, ink(e, a))
 }
 
 // ---- Settings ---------------------------------------------------------------------------------

@@ -11,7 +11,7 @@ pub enum Gesture {
     NoField
     /// Models not loaded yet.
     Cold
-    MicRefused
+    NoModels
     /// Between two demo scenes: everything is granted, loaded, with a field.
     PutBack
     Key { k: ui.KeyIn, m: ui.Mods }
@@ -39,7 +39,7 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-granted", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
@@ -339,8 +339,8 @@ pub fn scene(name: str) -> Option<Scene> {
         a = t + 0.08
         duration = t + 0.5
     } else if name == "error" {
-        step(mut v, 0.0, .MicRefused)
         step(mut v, 0.0, .Toggle)
+        step(mut v, 0.3, .Engine { e: .Error { message: "Micro indisponible" } })
         a = 1.5
         duration = 2.0
     } else if name == "long-error" {
@@ -352,6 +352,36 @@ pub fn scene(name: str) -> Option<Scene> {
         step(mut v, 0.0, .Permissions { mic: .Refused, accessibility: true })
         a = 1.0
         duration = 1.5
+    } else if name == "permissions-accessibility" {
+        step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: false })
+        a = 1.0
+        duration = 1.5
+    } else if name == "permissions-waiting" {
+        step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: false })
+        key(mut v, 0.6, .Enter)
+        a = 1.8
+        duration = 2.2
+    } else if name == "permissions-models" {
+        step(mut v, 0.0, .NoModels)
+        step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: true })
+        a = 1.0
+        duration = 1.5
+    } else if name == "permissions-trial" || name == "permissions-tried" {
+        step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: true })
+        step(mut v, 0.6, .Toggle)
+        voice(mut v, 0.8, 2.0)
+        step(mut v, 0.94, .Engine { e: .Speech })
+        said(mut v, 1.4, "", "relance le benchmarque")
+        said(mut v, 2.0, "Relance", "le benchmarque et vérifie les résultats du dernier essai")
+        a = 2.8
+        duration = 3.0
+        if name == "permissions-tried" {
+            step(mut v, 2.6, .Toggle)
+            step(mut v, 2.9, .Engine { e: .Stopped { text: SHORT.clone(), duration_s: 2.0 } })
+            key(mut v, 3.8, .Enter)
+            a = 5.4
+            duration = 6.0
+        }
     } else if name == "permissions" {
         step(mut v, 0.0, .Permissions { mic: .NotRequested, accessibility: false })
         a = 1.0
@@ -424,7 +454,7 @@ pub fn play(mut s: yada.session.Session, g: Gesture, r: yada.session.Setting, t:
         .Engine { e } => s.engine(yada.contracts.Reply { dictation: s.dictation, e: e.clone() }, t)
         .NoField => { s.state.target = .None }
         .Cold => { s.models = .Loading }
-        .MicRefused => { s.mic = .Refused }
+        .NoModels => { s.installed = false }
         .PutBack => {
             s.mic = .Granted
             s.accessibility = true

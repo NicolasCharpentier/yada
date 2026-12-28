@@ -267,14 +267,17 @@ pub struct Inputs { pub automatic: str = "", pub all: Vec<Input> = [] }
 @derive(Copy, Eq, Show)
 pub enum Appearance { System, Light, Dark }
 
-/// Permissions screen: what can be chosen there.
+/// Setup page: what can be chosen there, from top to bottom.
 @derive(Copy, Eq, Show)
-pub enum PermissionAction { Mic, Accessibility, Close }
+pub enum PermissionAction { Mic, Accessibility, Settings, Close }
 
 @derive(Copy, Eq, Show)
 pub struct PermissionsZones {
     pub card: yada.canvas.Rect = yada.canvas.Rect {}
     pub mic: yada.canvas.Rect = yada.canvas.Rect {}
     pub accessibility: yada.canvas.Rect = yada.canvas.Rect {}
+    pub settings: yada.canvas.Rect = yada.canvas.Rect {}
     pub close: yada.canvas.Rect = yada.canvas.Rect {}
+    /// First line of the field where the trial dictation lands.
+    pub field: yada.canvas.Rect = yada.canvas.Rect {}
 }

@@ -155,7 +155,7 @@ pub fn layout() -> yada.contracts.Layout                        // typefaces, co
 pub fn cadence() -> yada.contracts.Cadence                      // durations of sending, copying…
 pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas)     // the overlay, every state
 pub fn zones(e: yada.state.State) -> yada.contracts.Zones       // what catches the mouse
-pub fn draw_permissions(e, mut t)                               // first launch
+pub fn draw_permissions(e, mut t)                               // setup page
 pub fn permissions_zones(e) -> yada.contracts.PermissionsZones
 pub fn draw_settings(e, mut t)                                  // the settings window
 pub fn settings_zones(e) -> yada.contracts.SettingsZones        // what can be clicked in it

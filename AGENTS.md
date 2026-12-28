@@ -13,7 +13,7 @@ From `app/`, with `export PATH="$HOME/.blood/bin:$PATH"`:
 `./build/yada --capture --theme gallium` (exit code 1 if a shader fails; tests do not compile shaders).
 
 ## Rules
-- Code, comments, logs and docs are in English. The interface is in French.
+- Code, comments, logs and docs are in English. The interface is moving to English: the setup page is, the rest is still in French.
 - The outlet protocol (`app/OUTLET.md`) has clients in other repositories: a change breaks them.
 - These French names are formats that existing files rely on. Never rename them: `historique.jsonl` and
   `dernieres-dictees.json` with their keys, `Caches/yada/modeles`.

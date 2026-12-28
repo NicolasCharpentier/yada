@@ -18,23 +18,23 @@ const OUTPUT: f32 = 0.12
 /// Cross-fade of a value.
 const FADE: f32 = 0.24
 
-priv fn avenir(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { family: "Avenir Next", size: size, weight: weight } }
+pub fn avenir(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { family: "Avenir Next", size: size, weight: weight } }
 
 /// An engraved line; `y`: top of the line, which is `lh` high.
-priv fn engrave(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas.Typeface, lh: f32, depth: f32, o: f32, night: f32) needs { yada.canvas.Native } {
+pub fn engrave(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas.Typeface, lh: f32, depth: f32, o: f32, night: f32) needs { yada.canvas.Native } {
     if o <= 0.0 { return }
     let base = yada.themes.gallium.baseline(p, lh)
     t.text_with("gallium.engraved", s, x, y + base, p, [depth, o, night, 1.0, 0.0, 1.0, base, p.size, 0.0, lh])
 }
 
 /// The metal of the dictation: opening and `cold` at 1 for a plate, at 0 for a drop.
-priv fn metal(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, time: f32, night: f32) {
+pub fn metal(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, time: f32, night: f32) {
     let r = yada.canvas.Rect { x: cx - dl, y: cy - dh, l: 2.0 * dl, h: 2.0 * dh }.margin(50.0)
     t.layer("gallium.body", r, [cx, cy, dl, dh, cold, cold, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, time, if cold > 0.5 { 0.7 } else { time }, r.x, r.y, night, 0.0])
 }
 
 priv fn bold() -> yada.canvas.Typeface { avenir(15.0, 600.0) }
-priv fn option() -> yada.canvas.Typeface { avenir(13.5, 600.0) }
+pub fn option() -> yada.canvas.Typeface { avenir(13.5, 600.0) }
 priv fn small() -> yada.canvas.Typeface { avenir(12.0, 600.0) }
 
 const CLOSE: str = "Fermer"
@@ -89,12 +89,12 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
 }
 
 /// 1 when the mouse is well inside `r`.
-priv fn hover(e: yada.state.State, r: yada.canvas.Rect) -> f32 {
+pub fn hover(e: yada.state.State, r: yada.canvas.Rect) -> f32 {
     if !r.holds(e.mouse_x, e.mouse_y) { return 0.0 }
     yada.curves.gentle(0.0, 5.0, std.f32.min(std.f32.min(e.mouse_x - r.x, r.x + r.l - e.mouse_x), std.f32.min(e.mouse_y - r.y, r.y + r.h - e.mouse_y)))
 }
 
-priv fn pill(mut t: yada.canvas.Canvas, r: yada.canvas.Rect, night: f32, o: f32) {
+pub fn pill(mut t: yada.canvas.Canvas, r: yada.canvas.Rect, night: f32, o: f32) {
     if o <= 0.0 { return }
     let c = yada.canvas.hex(0x000000, o).to(yada.canvas.hex(0xFFFFFF, o), night)
     t.flat_rect(r, 8.0, c, c)
