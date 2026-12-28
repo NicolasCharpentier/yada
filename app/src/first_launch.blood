@@ -30,13 +30,14 @@ priv fn at(a: f64, g: yada.scenes.Gesture) -> yada.scenes.Step { yada.scenes.Ste
 pub fn scene() -> yada.scenes.Scene {
     let v: Vec<yada.scenes.Step> = []
     v.push(at(0.0, .NoModels))
-    v.push(at(0.0, .Permissions { mic: .NotRequested, accessibility: false }))
     let n = (DOWNLOADED / 0.1).to_u64()
     for i in 0..n {
         let done = TOTAL_GB * i.to_f32() / n.to_f32()
         v.push(at(i.to_f64() * 0.1, .Download { d: yada.contracts.Download { done: done, total: TOTAL_GB, minutes: std.f32.ceil((TOTAL_GB - done) * 1.35).to_u32() } }))
     }
-    v.push(at(DOWNLOADED, .Download { d: yada.contracts.Download { done: TOTAL_GB, total: TOTAL_GB, checking: true } }))
+    // The download starts with the app, before the page.
+    v.push(at(0.001, .Permissions { mic: .NotRequested, accessibility: false }))
+    v.push(at(DOWNLOADED, .Download { d: yada.contracts.Download { done: TOTAL_GB, total: TOTAL_GB, stage: .Checking } }))
     v.push(at(INSTALLED, .ModelsHere))
     v.push(at(MIC_CLICK, .Click { a: .Mic }))
     v.push(at(MIC_YES + 0.1, .PermissionsChanged { mic: .Granted, accessibility: false }))

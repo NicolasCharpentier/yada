@@ -223,6 +223,19 @@ test "setup page: it says what is broken" {
     assert s.state.permissions.title() == "Yada is ready"
 }
 
+test "setup page: the download, page open or not" {
+    let s = ready()
+    s.installed = false
+    // It starts with the app, before the page.
+    s.set_download(yada.contracts.Download { done: 0.5, total: 3.1, minutes: 5 }, 0.5)
+    s.show_permissions(1.0)
+    assert s.state.permissions.hint().contains("download") && !s.state.permissions.stuck()
+    s.set_download(yada.contracts.Download { done: 0.5, total: 3.1, stage: .Offline }, 2.0)
+    assert s.state.permissions.stuck()
+    s.set_installed(true, 3.0)
+    assert s.download.is_none() && s.state.permissions.title() == "Yada is ready"
+}
+
 test "setup page: the settings take its place" {
     provide { yada.canvas.Native } {
         let s = ready()

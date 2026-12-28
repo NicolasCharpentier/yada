@@ -51,6 +51,8 @@ All these commands start from `app/`, with Blood in the `PATH`.
 | Smoothness, without a window | `scripts/smoothness.sh` |
 | Smoothness on screen | `scripts/smoothness.sh --screen` |
 | Transcribe a WAV | `./build/yada --transcribe tests/audio/two-sentences-stop.wav` |
+| Download the missing models without a window | `./build/yada --fetch-models` |
+| Model download, against a local server that misbehaves | `src/engine/trials/run.sh` |
 | Outlet, end to end, on a WAV | `node scripts/outlet-trial.mjs` |
 | Dictation, end to end, in the signed bundle, nothing displayed | `scripts/bundle-trial.sh` |
 | Caret, paste, menu, permissions and shortcut capture, simulated | `src/system/trials/run.sh` |
@@ -97,6 +99,9 @@ The engine's shaders are prepared at launch; the models load at the first shortc
 5 minutes. The log dates each step (mic, shaders, models, first text), without any dictated text. Nothing
 waits in silence:
 
+- a model file is missing: its download starts with the app and goes on when the setup page is closed. It
+  resumes after a cut or a quit, and waits for the network or disk space by itself. Revision, size and
+  SHA-256 are pinned in `src/engine/download.blood`; until the check, the file is called `.part`;
 - over 0.25 s: "Chargement… tu peux déjà parler", until the preview is ready;
 - preview ready: dictation works, without waiting for the final model;
 - 5 s without sound from the mic, or 15 s without a preview: an error says so, and goes away if everything

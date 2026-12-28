@@ -38,6 +38,7 @@ const HELP: str = """
       --outlet PORT            port of the outlet offered to other apps (9232; 0: closed; see
                                OUTLET.md). Closed by default with --demo, --fake or --wav
       --mic                    mic trial for two seconds
+      --fetch-models           downloads the missing models without a window, then quits (0: all here)
     """
 
 priv fn value(args: Vec<str>, name: str) -> Option<str> {
@@ -61,6 +62,10 @@ pub fn main() -> u8 {
             return 0
         }
         if args.contains("--transcribe") { return yada.engine.trial.transcribe(value(args, "--transcribe") ?? "", value(args, "--model") ?? "", value(args, "--final") ?? "") }
+        if args.contains("--fetch-models") {
+            // `modeles` is the on-disk folder name, kept in French.
+            return if yada.engine.download.fetch(yada.engine.settings.from_env("${std.sys.Env.var("HOME") ?? "."}/Library/Caches/yada/modeles").files()) { 0 } else { 1 }
+        }
         if args.contains("--mic") { return yada.engine.trial.mic() }
         let dark: Option<bool> = if args.contains("--dark") { .Some(true) } else if args.contains("--light") { .Some(false) } else { .None }
         let id = value(args, "--theme")

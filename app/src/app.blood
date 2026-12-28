@@ -232,6 +232,8 @@ priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
         shortcut: v.session.shortcut.clone()
         models: v.session.models
         models_detail: v.session.models_detail.clone()
+        // To the tenth: the menu is rebuilt at each change.
+        download: if v.session.download is .Some(d) { .Some(yada.contracts.Download { done: std.f32.round(d.done * 10.0) / 10.0, total: d.total, stage: if d.stuck() { .Offline } else { .Running } }) } else { .None }
         mic: v.session.mic
         accessibility: v.session.accessibility
         error: v.session.error.clone()
@@ -333,7 +335,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             yada.engine.Native.interface_ready()
             if o.outlet != 0 { yada.outlet.Native.open(o.outlet, o.outlet_file) }
             yada.bridge.log("ready · theme ${v.theme.id()} · ${o.shortcut} · mic ${v.session.mic} · accessibility ${v.session.accessibility} · appearance ${v.session.appearance} · input ${if v.session.input.id.is_empty() { "like macOS" } else { v.session.input.name.clone() }}")
-            v.session.installed = installed(o.models)
+            find_models(mut v, o.models, true, t)
             if o.welcome && (!v.session.accessibility || !(v.session.mic is .Granted) || !v.session.installed) { v.session.show_permissions(t) }
         }
 
@@ -349,7 +351,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             if o.dark is .Some(d) { dark = d }
             night_aim = if dark { 1.0 } else { 0.0 }
             if !o.demo { v.session.permissions(yada.contracts.System.mic(), yada.contracts.System.accessibility(), t) }
-            if v.session.state.view is .Permissions { v.session.set_installed(installed(o.models), t) }
+            if v.session.state.view is .Permissions || !v.session.installed { find_models(mut v, o.models, false, t) }
             // A microphone plugged in or out shows up by itself.
             if v.session.state.view is .Settings && !o.demo { v.session.set_inputs(yada.contracts.System.inputs(), t) }
             if o.reload { let _ = yada.canvas.Native.reload() }
@@ -364,7 +366,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 .Toggle if outlet.active() => yada.outlet.Native.beep()
                 .Toggle => {
                     v.session.mic = yada.contracts.System.mic()
-                    v.session.set_installed(installed(o.models), t)
+                    find_models(mut v, o.models, true, t)
                     v.session.toggle(t)
                 }
                 .CancelDictation => v.session.cancel(t)
@@ -374,7 +376,10 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                     v.session.error = error.clone()
                 }
                 .CopyRecent { i } => if yada.contracts.System.last(i) is .Some(s) { let _ = yada.contracts.System.copy(s) }
-                .ShowPermissions => v.session.show_permissions(t)
+                .ShowPermissions => {
+                    find_models(mut v, o.models, true, t)
+                    v.session.show_permissions(t)
+                }
                 .ShowSettings => {
                     v.session.inputs = yada.contracts.System.inputs()
                     v.session.show_settings(t)
@@ -439,6 +444,15 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
     }
     r.close()
     if trial.is_active() { trial.code() } else { std.num.max(checks.code(), measure.code()) }
+}
+
+/// Are the models here, and if not, how far along are they? `fetch`: start or retry the download.
+priv fn find_models(mut v: LiveOne, models: Vec<str>, fetch: bool, t: f64) needs { yada.engine.Native } {
+    let here = installed(models)
+    v.session.set_installed(here, t)
+    if here { return }
+    if fetch { yada.engine.download.start(models) }
+    if yada.engine.download.state() is .Some(d) { v.session.set_download(d, t) }
 }
 
 priv fn installed(models: Vec<str>) -> bool needs { yada.engine.Native } {

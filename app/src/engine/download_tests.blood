@@ -1,0 +1,23 @@
+/// The order given for the missing models, and what its progress says.
+namespace yada.engine.download
+
+test "download: only the missing files that are known" {
+    let l = order(["/m/${yada.engine.settings.FINAL}", "/m/other.gguf"]).split("\n")
+    assert l.len() == 1
+    let c = l[0].split("\t")
+    assert c[0] == "/m/${yada.engine.settings.FINAL}"
+    assert c[1].starts_with("https://huggingface.co/") && c[1].ends_with(yada.engine.settings.FINAL)
+    assert c[2] == "2352361856" && c[3].len() == 64
+    assert order(["/m/other.gguf"]) == ""
+    assert order(["/m/${yada.engine.settings.PREVIEW}", "/m/${yada.engine.settings.FINAL}"]).split("\n").len() == 2
+}
+
+test "download: time left" {
+    assert read(0, [0.0, 0.0, 0.0, 0.0]).is_none()
+    assert read(7, [3.0, 3.0, 1.0, 0.0]).is_none()
+    let d = read(1, [1000000000.0, 3000000000.0, 10000000.0, 0.0]) ?? yada.contracts.Download { done: 0.0, total: 0.0 }
+    assert d.minutes == 4 && d.done == 1.0 && d.total == 3.0
+    // Not measured yet.
+    let d = read(1, [0.0, 3000000000.0, 0.0, 0.0]) ?? yada.contracts.Download { done: 0.0, total: 0.0 }
+    assert d.minutes == 0
+}

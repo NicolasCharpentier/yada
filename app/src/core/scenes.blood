@@ -43,7 +43,7 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-offline", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
@@ -373,6 +373,13 @@ pub fn scene(name: str) -> Option<Scene> {
         step(mut v, 0.1, .Download { d: yada.contracts.Download { done: 1.2, total: 3.1, minutes: 3 } })
         a = 1.0
         duration = 1.5
+    } else if name == "permissions-offline" {
+        step(mut v, 0.0, .NoModels)
+        step(mut v, 0.0, .Download { d: yada.contracts.Download { done: 1.2, total: 3.1, minutes: 3 } })
+        step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: true })
+        step(mut v, 0.5, .Download { d: yada.contracts.Download { done: 1.2, total: 3.1, stage: .Offline } })
+        a = 1.6
+        duration = 2.0
     } else if name == "permissions-models" {
         step(mut v, 0.0, .NoModels)
         step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: true })
