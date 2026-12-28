@@ -54,7 +54,8 @@ pub struct EndRule {
     pub wait_s: f64 = 0.0
 }
 
-/// The engine's error when the microphone stops.
+/// The engine's errors when the microphone gives nothing.
+pub const MIC_FORBIDDEN: str = "Micro non autorisé"
 pub const MIC_LOST: str = "Micro indisponible"
 
 /// Orders to the engine.

@@ -128,7 +128,7 @@ priv fn begin(mut o: yada.engine.worker.Worker, dictation: u64, prefix: str, r: 
     let s = Native.mic_start(dictation)
     if s != 0 {
         yada.bridge.log("mic: opening refused ($s)")
-        o.refuse(prefix, if s == -1 { "Micro non autorisé" } else { "Micro indisponible" }, "")
+        o.refuse(prefix, if s == -1 { yada.contracts.MIC_FORBIDDEN } else { yada.contracts.MIC_LOST }, "")
         return
     }
     let t = yada.bridge.Thread.now()

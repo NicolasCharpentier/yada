@@ -222,7 +222,7 @@ pub fn Session.engine(mut s: Session, r: yada.contracts.Reply, t: f64) {
         }
         .Error { message } | .Failure { message } => {
             s.error = message.clone()
-            if awaits { s.state.report_signal(message, t, message == yada.contracts.MIC_LOST) }
+            if awaits { s.state.report_signal(message, t, message == yada.contracts.MIC_LOST || message == yada.contracts.MIC_FORBIDDEN) }
         }
     }
 }

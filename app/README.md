@@ -112,7 +112,7 @@ waits in silence:
 | `src/engine/` | mic, preview, segments, speculation, end words, numbers; `native/{engine.c,mic.m}` |
 | `src/outlet/` | the dictation offered to other apps; `native/outlet.m` |
 | `src/system/` | menu, permissions, caret, paste, history; `native/{menu,permissions,insertion,caret}.m` |
-| `src/themes/` | one folder per theme: `gallium` (the only one offered), and `base`, the minimal example |
+| `src/themes/` | one folder per theme: `gallium` and `reflet` (Gallium with a recording light and a laser shot), both offered in the menu, and `base`, the minimal example |
 | `src/canvas.*`, `native/canvas.m` | the drawing engine |
 
 Each dictation has a number: a late reply from the engine to a cancelled dictation is ignored.
@@ -122,7 +122,7 @@ A new `.m` file must be declared in `package.blood`.
 
 `src/showcase.blood`. ← → changes theme, ↑ ↓ or the wheel scrolls, Space replays everything, N toggles light
 and dark, Escape closes. A saved shader recompiles without closing it; Blood code needs a relaunch. A theme
-added to the registry appears there by itself. Each scene is placed by `Canvas.framing`, which gives it its
+listed in `selectable()` appears there by itself. Each scene is placed by `Canvas.framing`, which gives it its
 own coordinates: the theme believes it draws on a small screen.
 
 ## Settings
@@ -163,7 +163,7 @@ pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets
 ```
 
 Copy `src/themes/base/` (200 lines and one shader) to `src/themes/<id>/`, then add one line per function in
-`registry.blood`. `--theme`, the captures, the showcase and the tests see it by themselves; the menu does if
+`registry.blood`. `--theme`, the captures and the tests see it by themselves; the menu and the showcase do if
 it is in `selectable()`. To have its animations checked for jumps, add what matters in its shaders to
 `magnitudes()` in `src/core/continuity.blood`. `src/core/drawing.blood` provides the dictation and the
 editing field ready to use; nothing forces you to.
