@@ -45,8 +45,8 @@ const CLOSE: str = "Fermer"
 const ESC: str = "esc"
 /// Space on each side of an option.
 const OPTION_PAD: f32 = 11.0
-/// Width of an option shown by an icon, and size of the icon.
-const ICON_W: f32 = 46.0
+/// Room for an icon between its arrows, and its size.
+const ICON_W: f32 = 34.0
 const ICON: f32 = 9.5
 
 /// Width of an arrow, and the longest name between them.
@@ -61,7 +61,7 @@ priv fn fitted(s: str) -> str needs { yada.canvas.Native } {
 }
 
 /// Of the name shown by a compact line.
-priv fn value_width(l: yada.state.Line) -> f32 needs { yada.canvas.Native } { std.f32.round(yada.canvas.measure(fitted(l.options[l.chosen]), option())) }
+priv fn value_width(l: yada.state.Line) -> f32 needs { yada.canvas.Native } { if l.icons { ICON_W } else { std.f32.round(yada.canvas.measure(fitted(l.options[l.chosen]), option())) } }
 
 pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     let h = HEAD + LINE * e.settings.lines.len().to_f32() + FOOT
@@ -84,7 +84,7 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
         }
         let n = e.settings.lines[i].options.len()
         for k in 0..n {
-            let l = if e.settings.lines[i].icons { ICON_W } else { std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD) }
+            let l = std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD)
             x -= l
             o.push(yada.canvas.Rect { x: x, y: r.y + 7.0, l: l, h: LINE - 14.0 })
         }
@@ -118,6 +118,7 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
             let s = fitted(m.text)
             engrave(mut t, s, yada.words.half(next.x + next.l - ARROW - yada.canvas.measure(s, option())), next.y + (next.h - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink)
         }
+        if l.icons { engrave(mut t, "‹", options[0].x + ARROW - 15.0, next.y + (next.h - 22.0) * 0.5 - 1.0, bold(), 22.0, 1.0, o * (0.7 + 0.3 * hover(e, options[0])), ink) }
         // The left arrow follows the length of the name: it fades with it rather than jump.
         engrave(mut t, "›", next.x + next.l - 16.0, next.y + (next.h - 22.0) * 0.5 - 1.0, bold(), 22.0, 1.0, o * (0.7 + 0.3 * hover(e, next)), ink)
         for m in l.values {
@@ -132,7 +133,6 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
         let mark = yada.curves.sat(l.marks[k].x)
         let z = options[k]
         pill(mut t, z, ink, o * 0.17 * mark)
-        if l.icons { continue }
         engrave(mut t, l.options[k], z.x + OPTION_PAD, z.y + (z.h - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * yada.curves.lerp(0.7 + 0.2 * hover(e, z), 1.0, mark), ink)
     }
 }
@@ -177,9 +177,9 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
         for k in 0..l.options.len() {
             let .Some(th) = yada.themes.from_id(l.options[k]) else { continue }
             let mark = yada.curves.sat(l.marks[k].x)
-            let r = z.options[i][k]
-            th.icon(r.x + r.l * 0.5, r.y + r.h * 0.5, ICON, 1.0, 1.5 * mark, n, mut t)
-            // The chosen one, large, under the panel: the next one takes its place.
+            let r = z.options[i][1]
+            th.icon(r.x + (r.l - ARROW) * 0.5, r.y + r.h * 0.5, ICON, mark, ripple, n, mut t)
+            // And large, under the panel: the next one takes its place.
             th.icon(c.x + HALF_W, c.y + c.h + DROP, 22.0, mark, ripple, n, mut t)
         }
     }

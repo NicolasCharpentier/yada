@@ -148,8 +148,8 @@ carries out. Themes have nothing to change.
   it is unplugged Yada uses the default one, and comes back to it by itself, even in the middle of a dictation
   (`native/mic.m`). The outlet uses it too.
 - A line with many options is `compact`: only the chosen one shows, between two arrows.
-- The theme is chosen by its icon, without a name (`Line.icons`, `Theme.icon`). The chosen one also shows under
-  the panel, and changes at once.
+- The theme is chosen by its icon, without a name (`Line.icons`, `Theme.icon`), and only the current one shows:
+  the others are a surprise. It also shows under the panel, and changes at once.
 
 ## Writing a theme
 

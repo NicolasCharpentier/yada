@@ -205,13 +205,14 @@ pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yad
     for i in 0..s.lines.len() {
         if s.lines[i].compact {
             yada.drawing.center("‹", p, mut t, z.options[i][0].x + 15.0, z.options[i][0].y + 26.0, ink(e, a))
+            if s.lines[i].icons { for k in 0..s.lines[i].options.len() { if yada.themes.from_id(s.lines[i].options[k]) is .Some(th) { th.icon(z.lines[i].x + z.lines[i].l - 26.0, z.lines[i].y + 20.0, 10.0, a * yada.curves.sat(s.lines[i].marks[k].x), 0.0, e.dark, mut t) } } }
             continue
         }
         for k in 0..s.lines[i].options.len() {
         let r = z.options[i][k]
         let pill = yada.canvas.hex(0x808898, 0.4 * a * s.lines[i].marks[k].x)
         t.flat_rect(r, 8.0, pill, pill)
-        if !s.lines[i].icons { yada.drawing.center(s.lines[i].options[k], small, mut t, r.x + r.l * 0.5, r.y + 18.0, ink(e, a)) } else if yada.themes.from_id(s.lines[i].options[k]) is .Some(th) { th.icon(r.x + r.l * 0.5, r.y + r.h * 0.5, 10.0, a, 0.0, e.dark, mut t) }
+        yada.drawing.center(s.lines[i].options[k], small, mut t, r.x + r.l * 0.5, r.y + 18.0, ink(e, a))
         }
     }
     yada.drawing.center("Fermer", small, mut t, z.close.x + z.close.l * 0.5, z.close.y + 18.0, ink(e, a))

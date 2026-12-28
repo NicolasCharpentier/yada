@@ -111,6 +111,11 @@ test "settings: arrows move and choose, the choice applies at once" {
         assert s.state.settings.focus == THEME
         press(mut s, .Right, 2.0)
         assert s.take() == [Order.SetTheme { theme: .Reflet }] && s.theme is .Reflet
+        // One at a time, around the end of the list.
+        press(mut s, .Right, 2.0)
+        assert s.take() == [Order.SetTheme { theme: .Gallium }]
+        press(mut s, .Left, 2.0)
+        assert s.take() == [Order.SetTheme { theme: .Reflet }]
         press(mut s, .Down, 2.0)
         assert s.state.settings.focus == APPEARANCE
         press(mut s, .Left, 2.1)
