@@ -372,4 +372,10 @@ pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { 
 
 pub fn permissions_zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } { yada.themes.gallium.permissions.zones(e) }
 
+/// The drop.
+pub fn icon(x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {
+    let r = size * (0.6 + 0.4 * k)
+    yada.themes.gallium.settings.body(mut t, x, y, r, r * 0.91, 0.0, time, night, k, 0.0)
+}
+
 pub fn interface(e: yada.state.State, mut v: ui.View<yada.Msg>) {}

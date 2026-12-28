@@ -27,6 +27,7 @@ pub enum Order {
     /// Listen to this microphone; an empty identifier: like macOS.
     SetInput { input: yada.contracts.Input }
     SetAppearance { a: yada.contracts.Appearance }
+    SetTheme { theme: yada.themes.Theme }
     /// Grab Escape for "cancel", or give it back to the target app.
     Escape { is_active: bool }
 }
@@ -79,6 +80,7 @@ pub struct Session {
     pub inputs: yada.contracts.Inputs = yada.contracts.Inputs {}
     pub input: yada.contracts.Input = yada.contracts.Input {}
     pub appearance: yada.contracts.Appearance = .System
+    pub theme: yada.themes.Theme = .Gallium
     pub orders: Vec<Order> = []
     /// Number of the current dictation; replies for the others are ignored.
     pub dictation: u64 = 0
@@ -552,7 +554,8 @@ priv fn Session.act(mut s: Session, a: yada.contracts.PermissionAction, t: f64) 
 /// The lines, in order.
 const SHORTCUT: u64 = 0
 const INPUT: u64 = 1
-const APPEARANCE: u64 = 2
+const THEME: u64 = 2
+const APPEARANCE: u64 = 3
 
 /// What the shortcut line says in place of the shortcut.
 const TYPE_IT: str = "Tape ton raccourci"
@@ -603,7 +606,15 @@ pub fn Session.show_settings(mut s: Session, t: f64) {
     let (inputs, input) = s.input_choices()
     let names: Vec<str> = []
     for x in inputs { names.push(x.name.clone()) }
-    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.compact("Micro", names, input), yada.state.Line.choice("Apparence", ["Automatique", "Clair", "Sombre"], look)], t)
+    let themes = yada.themes.selectable()
+    let ids: Vec<str> = []
+    // One launched with `--theme` may not be in the list: then none is marked.
+    let theme = themes.len()
+    for i in 0..themes.len() {
+        if themes[i] == s.theme { theme = i }
+        ids.push(themes[i].id())
+    }
+    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.compact("Micro", names, input), yada.state.Line.icons("Thème", ids, theme), yada.state.Line.choice("Apparence", ["Automatique", "Clair", "Sombre"], look)], t)
     s.state.view = .Settings
     s.state.appeared_at = t
     s.state.t = t
@@ -646,6 +657,11 @@ priv fn Session.choose(mut s: Session, k: u64, t: f64) {
         return
     }
     s.state.settings.lines[i].chosen = k
+    if i == THEME {
+        s.theme = yada.themes.selectable()[k]
+        s.sort_out(.SetTheme { theme: s.theme })
+        return
+    }
     s.appearance = if k == 1 { .Light } else if k == 2 { .Dark } else { .System }
     s.sort_out(.SetAppearance { a: s.appearance })
 }

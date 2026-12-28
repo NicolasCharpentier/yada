@@ -129,8 +129,8 @@ own coordinates: the theme believes it draws on a small screen.
 ## Settings
 
 “Réglages…” in the menu, then ↑ ↓ to move, ← → or Enter to change, ⌫ to put the default shortcut back, Escape
-to close; a click does the same. Three settings for now: the shortcut, the microphone, and the appearance (like
-macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
+to close; a click does the same. Four settings for now: the shortcut, the microphone, the theme, and the
+appearance (like macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
 (`src/core/preferences.blood`); an empty value means "the default".
 
 Behavior and drawing are apart: `Session` fills `State.settings` (lines, values or options), and a theme only draws
@@ -148,6 +148,8 @@ carries out. Themes have nothing to change.
   it is unplugged Yada uses the default one, and comes back to it by itself, even in the middle of a dictation
   (`native/mic.m`). The outlet uses it too.
 - A line with many options is `compact`: only the chosen one shows, between two arrows.
+- The theme is chosen by its icon, without a name (`Line.icons`, `Theme.icon`). The chosen one also shows under
+  the panel, and changes at once.
 
 ## Writing a theme
 
@@ -160,6 +162,7 @@ pub fn draw_permissions(e, mut t)                               // setup page
 pub fn permissions_zones(e) -> yada.contracts.PermissionsZones
 pub fn draw_settings(e, mut t)                                  // the settings window
 pub fn settings_zones(e) -> yada.contracts.SettingsZones        // what can be clicked in it
+pub fn icon(x, y, size, k, time, night, mut t)                  // what stands for it in the settings
 pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets, optional
 ```
 

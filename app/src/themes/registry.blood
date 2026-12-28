@@ -119,6 +119,19 @@ pub fn Theme.interface(th: Theme, e: yada.state.State, mut v: ui.View<yada.Msg>)
     }
 }
 
+/// The theme's icon in the settings, about `size` around (`x`, `y`). `k`: how present it is, 0 to 1;
+/// `time`: moves it, still when it does not change.
+pub fn Theme.icon(th: Theme, x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {
+    match th {
+        .Base => yada.themes.base.icon(x, y, size, k, time, night, mut t)
+        .Gallium => yada.themes.gallium.icon(x, y, size, k, time, night, mut t)
+        .Reflet => yada.themes.reflet.icon(x, y, size, k, time, night, mut t)
+    }
+}
+
+/// How much its red light shows in the edge of the panel above it, 0 to 1.
+pub fn Theme.glow(th: Theme) -> f32 { if th is .Reflet { yada.themes.reflet.GLOW } else { 0.0 } }
+
 /// Everything the state machine needs to know about the theme at this instant.
 pub fn Theme.setting(th: Theme, e: yada.state.State) -> yada.session.Setting needs { yada.canvas.Native } {
     let r = yada.session.Setting { layout: th.layout(), cadence: th.cadence() }

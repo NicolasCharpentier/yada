@@ -211,10 +211,15 @@ pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yad
         let r = z.options[i][k]
         let pill = yada.canvas.hex(0x808898, 0.4 * a * s.lines[i].marks[k].x)
         t.flat_rect(r, 8.0, pill, pill)
-        yada.drawing.center(s.lines[i].options[k], small, mut t, r.x + r.l * 0.5, r.y + 18.0, ink(e, a))
+        if !s.lines[i].icons { yada.drawing.center(s.lines[i].options[k], small, mut t, r.x + r.l * 0.5, r.y + 18.0, ink(e, a)) } else if yada.themes.from_id(s.lines[i].options[k]) is .Some(th) { th.icon(r.x + r.l * 0.5, r.y + r.h * 0.5, 10.0, a, 0.0, e.dark, mut t) }
         }
     }
     yada.drawing.center("Fermer", small, mut t, z.close.x + z.close.l * 0.5, z.close.y + 18.0, ink(e, a))
+}
+
+pub fn icon(x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {
+    let blue = yada.canvas.hex(0x3B82F6, k)
+    t.flat_rect(yada.canvas.Rect { x: x - size * 0.7, y: y - size * 0.7, l: size * 1.4, h: size * 1.4 }, size * 0.3, blue, blue)
 }
 
 pub fn interface(e: yada.state.State, mut v: ui.View<yada.Msg>) {}

@@ -1,13 +1,13 @@
 /// The "engraved" settings: the cooled dictation panel, where each setting is a line. The focus is an ingot
 /// of polished metal that slides from line to line; it breathes while it waits for a shortcut. Under
-/// the panel, a drop of the same metal ripples with every move.
+/// the panel, the icon of the chosen theme ripples with every move.
 namespace yada.themes.gallium.settings
 
 const HALF_W: f32 = 210.0
 const HEAD: f32 = 62.0
 const LINE: f32 = 44.0
 const FOOT: f32 = 14.0
-/// Room under the panel for the drop, and its center in it.
+/// Room under the panel for the icon of the theme, and its center in it.
 const BELOW: f32 = 74.0
 const DROP: f32 = 44.0
 const PAD: f32 = 26.0
@@ -28,9 +28,13 @@ pub fn engrave(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas
 }
 
 /// The metal of the dictation: opening and `cold` at 1 for a plate, at 0 for a drop.
-pub fn metal(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, time: f32, night: f32) {
+pub fn metal(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, time: f32, night: f32) { body(mut t, cx, cy, dl, dh, cold, time, night, 1.0, 0.0) }
+
+/// `red`: a red light under it, reflected in its lower edge.
+pub fn body(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, time: f32, night: f32, alpha: f32, red: f32) {
+    if alpha <= 0.0 { return }
     let r = yada.canvas.Rect { x: cx - dl, y: cy - dh, l: 2.0 * dl, h: 2.0 * dh }.margin(50.0)
-    t.layer("gallium.body", r, [cx, cy, dl, dh, cold, cold, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, time, if cold > 0.5 { 0.7 } else { time }, r.x, r.y, night, 0.0])
+    t.layer("gallium.body", r, [cx, cy, dl, dh, cold, cold, alpha, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, time, if cold > 0.5 { 0.7 } else { time }, r.x, r.y, night, red])
 }
 
 priv fn bold() -> yada.canvas.Typeface { avenir(15.0, 600.0) }
@@ -41,6 +45,9 @@ const CLOSE: str = "Fermer"
 const ESC: str = "esc"
 /// Space on each side of an option.
 const OPTION_PAD: f32 = 11.0
+/// Width of an option shown by an icon, and size of the icon.
+const ICON_W: f32 = 46.0
+const ICON: f32 = 9.5
 
 /// Width of an arrow, and the longest name between them.
 const ARROW: f32 = 24.0
@@ -77,7 +84,7 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
         }
         let n = e.settings.lines[i].options.len()
         for k in 0..n {
-            let l = std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD)
+            let l = if e.settings.lines[i].icons { ICON_W } else { std.f32.round(yada.canvas.measure(e.settings.lines[i].options[n - 1 - k], option()) + 2.0 * OPTION_PAD) }
             x -= l
             o.push(yada.canvas.Rect { x: x, y: r.y + 7.0, l: l, h: LINE - 14.0 })
         }
@@ -125,6 +132,7 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
         let mark = yada.curves.sat(l.marks[k].x)
         let z = options[k]
         pill(mut t, z, ink, o * 0.17 * mark)
+        if l.icons { continue }
         engrave(mut t, l.options[k], z.x + OPTION_PAD, z.y + (z.h - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * yada.curves.lerp(0.7 + 0.2 * hover(e, z), 1.0, mark), ink)
     }
 }
@@ -139,7 +147,9 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     if a <= 0.0 { return }
     if a < 1.0 { t.group(yada.canvas.Rect { h: c.h + BELOW, ..c }.margin(50.0)) }
     let g = c.x + PAD
-    metal(mut t, c.x + HALF_W, c.y + c.h * 0.5, HALF_W, c.h * 0.5, 1.0, 0.0, n)
+    let red: f32 = 0.0
+    for l in s.lines { if l.icons { for k in 0..l.options.len() { if yada.themes.from_id(l.options[k]) is .Some(th) { red += th.glow() * yada.curves.sat(l.marks[k].x) } } } }
+    body(mut t, c.x + HALF_W, c.y + c.h * 0.5, HALF_W, c.h * 0.5, 1.0, 0.0, n, 1.0, red)
     engrave(mut t, "Réglages", g, c.y + 21.0, avenir(17.0, 600.0), 24.0, 1.0, 1.0, n)
     let hc = hover(e, z.close)
     pill(mut t, z.close, n, 0.10 * hc)
@@ -161,6 +171,17 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     // Still when nothing moves: its time is that of the gestures.
     let ripple = 1.3 * s.place.x + 0.8 * s.capture.x * std.f32.sin((e.t - s.opened_at).to_f32() * 1.9)
     for l in s.lines { for i in 0..l.marks.len() { ripple += 0.7 * i.to_f32() * l.marks[i].x } }
-    metal(mut t, c.x + HALF_W, c.y + c.h + DROP, 22.0, 20.0, 0.0, ripple, n)
+    for i in 0..s.lines.len() {
+        let l = s.lines[i]
+        if !l.icons { continue }
+        for k in 0..l.options.len() {
+            let .Some(th) = yada.themes.from_id(l.options[k]) else { continue }
+            let mark = yada.curves.sat(l.marks[k].x)
+            let r = z.options[i][k]
+            th.icon(r.x + r.l * 0.5, r.y + r.h * 0.5, ICON, 1.0, 1.5 * mark, n, mut t)
+            // The chosen one, large, under the panel: the next one takes its place.
+            th.icon(c.x + HALF_W, c.y + c.h + DROP, 22.0, mark, ripple, n, mut t)
+        }
+    }
     if a < 1.0 { t.finish_group(a) }
 }

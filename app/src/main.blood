@@ -114,10 +114,9 @@ pub fn main() -> u8 {
         let wav = value(args, "--wav") ?? ""
         let fake_engine = demo || checks || args.contains("--fake")
         let fake = fake_engine || !wav.is_empty()
-        let settings = if fake { "" } else { "$data/theme" }
-        let kept = if settings.is_empty() { "" } else { std.sys.Fs.read_text(settings) catch { std.sys.IoError { .. } | Malformed { .. } => "" } }
-        let theme = yada.themes.FALLBACK
-        for th in yada.themes.selectable() { if th.id() == kept.trim() { theme = th } }
+        let preferences = if fake { "" } else { "$data/settings.json" }
+        let kept = yada.preferences.load(preferences)
+        let theme = kept.dress()
         if id is .Some(x) {
             let .Some(th) = yada.themes.from_id(x) else {
                 yada.bridge.log("unknown theme: $x")
@@ -125,8 +124,7 @@ pub fn main() -> u8 {
             }
             theme = th
         }
-        let preferences = if fake { "" } else { "$data/settings.json" }
-        let chosen = yada.preferences.load(preferences).shortcut
+        let chosen = kept.shortcut.clone()
         let options = Options {
             theme: theme
             shortcut: value(args, "--shortcut") ?? (if chosen.is_empty() { yada.shortcut.FALLBACK.clone() } else { chosen })

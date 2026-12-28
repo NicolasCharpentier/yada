@@ -107,14 +107,18 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         let _ = yada.system.Native.menu_click("settings")
         p.a = t + 0.8
     } else if p.stage == 11 {
-        p.click(s, host, 2)
+        p.click(s, host, 3, 2)
         p.a = t + 0.8
     } else if p.stage == 12 {
         p.say("click on “Sombre” → dark (${e.dark})", s.appearance is .Dark && e.dark > 0.9)
-        p.click(s, host, 1)
+        p.click(s, host, 3, 1)
         p.a = t + 0.8
     } else if p.stage == 13 {
         p.say("click on “Clair” → light (${e.dark})", s.appearance is .Light && e.dark < 0.1)
+        p.click(s, host, 2, 1)
+        p.a = t + 0.8
+    } else if p.stage == 14 {
+        p.say("click on the second theme → ${s.theme.id()}, settings still there", s.theme is .Reflet && e.view is .Settings)
         let z = yada.themes.FALLBACK.settings_zones(e).close
         yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
         p.a = t + 0.8
@@ -125,9 +129,9 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
     false
 }
 
-/// Clicks on a choice of the appearance.
-priv fn Checks.click(p: Checks, s: yada.session.Session, host: u64, k: u64) needs { yada.bridge.Panel, yada.canvas.Native } {
-    let z = yada.themes.FALLBACK.settings_zones(s.state).options[2][k]
+/// Clicks on a choice of a line.
+priv fn Checks.click(p: Checks, s: yada.session.Session, host: u64, line: u64, k: u64) needs { yada.bridge.Panel, yada.canvas.Native } {
+    let z = yada.themes.FALLBACK.settings_zones(s.state).options[line][k]
     yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
 }
 

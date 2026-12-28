@@ -11,7 +11,9 @@ pub struct Film {
 }
 
 pub fn Film.new(step: Vec<yada.scenes.Step>, th: yada.themes.Theme, l: f32, h: f32, night: bool) -> Film {
-    Film { s: yada.scenes.session(l, h, night), th: th, step: step.clone(), k: 0 }
+    let s = yada.scenes.session(l, h, night)
+    s.theme = th
+    Film { s: s, th: th, step: step.clone(), k: 0 }
 }
 
 pub fn Film.copied(f: Film) -> Film { Film { s: f.s.clone(), th: f.th, step: f.step.clone(), k: f.k } }

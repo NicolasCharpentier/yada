@@ -75,6 +75,8 @@ pub struct Line {
     pub chosen: u64 = 0
     /// Too many options, or too long: only the chosen one shows, in `values`, between two arrows.
     pub compact: bool = false
+    /// The options are ids of themes, shown by their icons.
+    pub icons: bool = false
     /// How much each option is the chosen one, `0..1`, continuous.
     pub marks: Vec<yada.curves.Spring> = []
 }
@@ -109,6 +111,12 @@ pub fn Line.compact(name: str, options: Vec<str>, chosen: u64) -> Line {
     l
 }
 
+pub fn Line.icons(name: str, options: Vec<str>, chosen: u64) -> Line {
+    let l = Line.choice(name, options, chosen)
+    l.icons = true
+    l
+}
+
 /// All is there from the first frame.
 pub fn Settings.open(move lines: Vec<Line>, t: f64) -> Settings {
     let s = Settings { lines: move lines, opened_at: t }
@@ -131,7 +139,8 @@ priv fn Settings.advance(mut s: Settings, t: f64) {
     for i in 0..s.lines.len() {
         s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 }
         for k in 0..s.lines[i].marks.len() {
-            s.lines[i].marks[k].advance(t, 0.28, 1.0)
+            // Icons grow and shrink: a little slower.
+            s.lines[i].marks[k].advance(t, if s.lines[i].icons { 0.38 } else { 0.28 }, 1.0)
             s.lines[i].marks[k].target = if k == s.lines[i].chosen { 1.0 } else { 0.0 }
         }
     }

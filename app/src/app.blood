@@ -186,7 +186,7 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
                 v.session.inputs = yada.contracts.System.inputs()
                 v.session.show_settings(t)
             }
-            .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } | .SetInput { .. } if demo => {}
+            .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } | .SetTheme { .. } | .SetInput { .. } if demo => {}
             .Capture { is_active } => {
                 yada.contracts.System.capture(is_active)
                 if !is_active { let _ = yada.contracts.System.shortcut(v.shortcut) }
@@ -195,6 +195,12 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
                 v.preferences.set_look(a)
                 v.look_changed = true
                 yada.bridge.log("settings: appearance $a")
+                keep(mut v)
+            }
+            .SetTheme { theme } => {
+                v.theme = theme
+                v.preferences.theme = if theme == yada.themes.FALLBACK { "" } else { theme.id() }
+                yada.bridge.log("settings: theme ${theme.id()}")
                 keep(mut v)
             }
             .SetInput { input } => {
@@ -275,6 +281,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
     }
     yada.contracts.System.choose_input(v.preferences.mic)
     v.session.input = yada.contracts.Input { id: v.preferences.mic.clone(), name: v.preferences.mic_name.clone() }
+    v.session.theme = o.theme
     v.session.appearance = v.preferences.look()
     v.session.shortcut = yada.contracts.System.label(o.shortcut)
     v.session.mic = yada.contracts.System.mic()
@@ -329,6 +336,8 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 v.session.error = move e
             }
             let e = v.screen
+            // The others too: the settings show their icons, and change theme without a wait.
+            for th in yada.themes.selectable() { if th != v.theme { prepare(th, host, e, mut canvas) } }
             prepare(v.theme, host, e, mut canvas)
             yada.engine.Native.interface_ready()
             if o.outlet != 0 { yada.outlet.Native.open(o.outlet, o.outlet_file) }

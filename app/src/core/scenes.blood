@@ -43,7 +43,7 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-theme", "settings-appearance"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
@@ -210,9 +210,12 @@ priv fn proof(name: str, mut v: Vec<Step>) -> f64 {
         key(mut v, 1.48, .Right)
         key(mut v, 1.51, .Down)
         key(mut v, 1.54, .Right)
-        key(mut v, 1.57, .Right)
+        key(mut v, 1.56, .Down)
+        key(mut v, 1.58, .Right)
         key(mut v, 1.6, .Up)
-        key(mut v, 1.63, .Up)
+        key(mut v, 1.61, .Left)
+        key(mut v, 1.62, .Up)
+        key(mut v, 1.64, .Up)
         key(mut v, 1.66, .Enter)
         step(mut v, 1.8, .Captured { combination: "k53", label: "⎋", whole: true })
         step(mut v, 2.2, .Toggle)
@@ -408,13 +411,14 @@ pub fn scene(name: str) -> Option<Scene> {
         step(mut v, 0.0, .Settings)
         a = 1.0
         duration = 1.5
-    } else if name == "settings-appearance" || name == "settings-mic" {
+    } else if name == "settings-appearance" || name == "settings-mic" || name == "settings-theme" {
         step(mut v, 0.0, .Settings)
         key(mut v, 0.8, .Down)
         if name == "settings-mic" { key(mut v, 1.4, .Right) } else {
             key(mut v, 1.0, .Down)
+            if name == "settings-appearance" { key(mut v, 1.2, .Down) }
             key(mut v, 1.4, .Right)
-            key(mut v, 1.8, .Right)
+            if name == "settings-appearance" { key(mut v, 1.8, .Right) }
         }
         a = 2.6
         duration = 3.0
@@ -506,6 +510,7 @@ pub fn play(mut s: yada.session.Session, g: Gesture, r: yada.session.Setting, t:
 /// Replays a scene up to `end`, in steps of 1/120 s, as on screen.
 pub fn replay(sc: Scene, th: yada.themes.Theme, l: f32, h: f32, night: bool, end: f64) -> yada.session.Session needs { yada.canvas.Native } {
     let s = session(l, h, night)
+    s.theme = th
     let k: u64 = 0
     let n = std.num.max((end * 120.0).to_u64(), 1)
     for i in 0..=n {

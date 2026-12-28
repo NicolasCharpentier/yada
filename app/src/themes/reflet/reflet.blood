@@ -124,6 +124,16 @@ priv fn shot(e: yada.state.State, a: Lamp, mut t: yada.canvas.Canvas) {
     t.layer("reflet.shot", r, [yada.curves.lerp(x, u, from), yada.curves.lerp(y, v, from), yada.curves.lerp(x, u, tip), yada.curves.lerp(y, v, tip), x, y, u, v, 1.0 - yada.curves.gentle(0.7, 1.0, leaving), yada.curves.gentle(TOUCHES - 0.03, TOUCHES, s) * (1.0 - leaving)])
 }
 
+// ---- In the settings --------------------------------------------------------------------------
+
+/// The red in the edge of the panel, in silence.
+pub const GLOW: f32 = 0.62
+
+/// The light, on.
+pub fn icon(x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {
+    light(Lamp { x: x, y: y, r: (4.0 + 0.2 * size) * (0.6 + 0.4 * k), lit: 1.0, halo: 0.9 + 0.3 * std.f32.sin(2.0 * time), alpha: k }, mut t)
+}
+
 // ---- Theme contract ---------------------------------------------------------------------------
 
 pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
@@ -134,7 +144,7 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     if withdrawal { t.group(yada.themes.gallium.sublayer(e, g)) }
     light(a, mut t)
     if g.alpha > 0.002 {
-        yada.themes.gallium.metal(e, g, mut t, a.lit * (0.62 + 0.38 * e.level))
+        yada.themes.gallium.metal(e, g, mut t, a.lit * (GLOW + 0.38 * e.level))
         yada.themes.gallium.engrave_face(e, g, mut t, 1.0 - yada.curves.gentle(0.0, 0.09, std.f32.max(sent(e), copied(e))))
     }
     shot(e, a, mut t)

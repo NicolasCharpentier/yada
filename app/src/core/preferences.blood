@@ -10,6 +10,8 @@ pub struct Preferences {
     pub mic_name: str = ""
     /// "light" or "dark"; anything else follows macOS.
     pub appearance: str = ""
+    /// Id of the theme; one that no longer exists gives the default.
+    pub theme: str = ""
 }
 
 pub fn Preferences.look(p: Preferences) -> yada.contracts.Appearance {
@@ -22,6 +24,11 @@ pub fn Preferences.set_look(mut p: Preferences, a: yada.contracts.Appearance) {
         .Light => "light"
         .Dark => "dark"
     }
+}
+
+pub fn Preferences.dress(p: Preferences) -> yada.themes.Theme {
+    for th in yada.themes.selectable() { if th.id() == p.theme { return th } }
+    yada.themes.FALLBACK
 }
 
 /// Missing or unreadable file: the defaults.

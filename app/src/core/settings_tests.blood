@@ -108,6 +108,10 @@ test "settings: arrows move and choose, the choice applies at once" {
         press(mut s, .Down, 2.0)
         assert s.state.settings.focus == INPUT
         press(mut s, .Down, 2.0)
+        assert s.state.settings.focus == THEME
+        press(mut s, .Right, 2.0)
+        assert s.take() == [Order.SetTheme { theme: .Reflet }] && s.theme is .Reflet
+        press(mut s, .Down, 2.0)
         assert s.state.settings.focus == APPEARANCE
         press(mut s, .Left, 2.1)
         press(mut s, .Backspace, 2.1)
@@ -123,8 +127,15 @@ test "settings: arrows move and choose, the choice applies at once" {
         press(mut s, .Escape, 2.7)
         s.advance(3.0, yada.themes.Theme.Base.setting(s.state))
         s.show_settings(3.5)
-        assert s.state.settings.lines[APPEARANCE].chosen == 1
+        assert s.state.settings.lines[APPEARANCE].chosen == 1 && s.state.settings.lines[THEME].chosen == 1
     }
+}
+
+test "settings: the theme is kept, and an unknown one gives the default" {
+    assert yada.preferences.Preferences { theme: "reflet" }.dress() is .Reflet
+    assert yada.preferences.Preferences { theme: "sang" }.dress() == yada.themes.FALLBACK
+    // The example is not offered, even by name.
+    assert yada.preferences.Preferences { theme: "base" }.dress() == yada.themes.FALLBACK
 }
 
 priv fn click(mut s: Session, z: yada.canvas.Rect, t: f64) needs { yada.canvas.Native } {
