@@ -11,9 +11,11 @@ pub struct Checks {
     failures: u64
     /// What the locked screen prevents from checking.
     ignores: u64
+    /// The settings opened before any dictation, then closed.
+    first: u64
 }
 
-pub fn Checks.new(running: bool) -> Checks { Checks { running: running, stage: 0, a: 0.0, images: 0, from: 0.0, failures: 0, ignores: 0 } }
+pub fn Checks.new(running: bool) -> Checks { Checks { running: running, stage: 0, a: 0.0, images: 0, from: 0.0, failures: 0, ignores: 0, first: 0 } }
 
 pub fn Checks.is_active(p: Checks) -> bool { p.running }
 
@@ -31,6 +33,18 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
     if p.a == 0.0 { p.a = t + 0.5 }
     p.images += 1
     if t < p.a { return false }
+    if p.first < 2 {
+        // Before any dictation, nothing but the settings themselves tells the size of the screen.
+        if p.first == 0 { let _ = yada.system.Native.menu_click("settings") } else {
+            let real = yada.bridge.pointer_screen()
+            let c = yada.themes.FALLBACK.settings_zones(s.state).card
+            p.say("settings first: centered on the screen (${c.x + c.l * 0.5} of ${real.l})", s.state.view is .Settings && std.f32.abs(c.x + c.l * 0.5 - real.l * 0.5) <= 1.0 && s.state.h == real.h)
+            yada.bridge.Panel.simulated_keystroke(host, "\u{1b}", 53, 0)
+        }
+        p.first += 1
+        p.a = t + 0.8
+        return false
+    }
     p.stage += 1
     p.a = t + 0.3
     let e = s.state
@@ -46,7 +60,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         p.say("global shortcut → dictation (${e.phase}, ${e.words.len()} words from the engine thread, level ${e.level})", e.phase is .Dictation && !e.words.is_empty())
         p.say("cadence: $ips frames/s", ips >= 50)
         p.say("still without keyboard during dictation", yada.bridge.Panel.has_keyboard(host) == 0)
-        p.say("no theme choice in the menu", yada.system.Native.menu_click("theme:gallium") == 0 && yada.system.Native.menu_click("theme:sang") == 0)
+        p.say("theme choice in the menu, without the example", yada.system.Native.menu_click("theme:gallium") != 0 && yada.system.Native.menu_click("theme:base") == 0)
         yada.bridge.Panel.shortcut_simulate()
         p.a = t + 1.2
     } else if p.stage == 3 {

@@ -36,3 +36,14 @@ test "cadences are consistent" {
         assert c.copied > 0.0 && c.cancellation > 0.0
     }
 }
+
+test "the light of Reflet is red only while the microphone records" {
+    provide { yada.canvas.Native } {
+        let cases: Vec<(str, bool)> = [("listening", true), ("dictation", true), ("long-error", true), ("resume", true), ("loading", false), ("editing", false), ("long-editing", false), ("error", false)]
+        for (name, red) in cases {
+            let .Some(sc) = yada.scenes.scene(name) else { continue }
+            let lit = yada.themes.reflet.lit(yada.scenes.replay(sc, .Reflet, 768.0, 432.0, false, sc.a).state)
+            assert if red { lit > 0.95 } else { lit < 0.05 }
+        }
+    }
+}

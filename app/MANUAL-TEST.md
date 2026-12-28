@@ -37,4 +37,5 @@ If a step fails, `tail -60 ~/Library/Logs/yada.log` says why. A lost text can be
 "Dernières dictées".
 
 The trials that need no permission are automatic: `blood test`, `scripts/bundle-trial.sh` (nothing shows),
-`src/system/trials/run.sh` and `./build/yada --checks`.
+`src/system/trials/run.sh` and `./build/yada --checks`. Hands off the Mac during `--checks`
+(15 s): a click or a key elsewhere takes the keyboard back and makes it fail.

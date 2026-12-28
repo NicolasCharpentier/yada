@@ -25,3 +25,6 @@ priv fn drift_by(th: yada.themes.Theme) -> str needs { yada.canvas.Native } {
 test "Gallium moves without jumps at 60 frames per second" { provide { yada.canvas.Native } { assert check(.Gallium, 60.0) == "" } }
 test "Gallium moves without jumps at 120 frames per second" { provide { yada.canvas.Native } { assert check(.Gallium, 120.0) == "" } }
 test "Gallium does not depend on the frame rate" { provide { yada.canvas.Native } { assert drift_by(.Gallium) == "" } }
+test "Reflet moves without jumps at 60 frames per second" { provide { yada.canvas.Native } { assert check(.Reflet, 60.0) == "" } }
+test "Reflet moves without jumps at 120 frames per second" { provide { yada.canvas.Native } { assert check(.Reflet, 120.0) == "" } }
+test "Reflet does not depend on the frame rate" { provide { yada.canvas.Native } { assert drift_by(.Reflet) == "" } }

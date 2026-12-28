@@ -54,6 +54,9 @@ pub struct EndRule {
     pub wait_s: f64 = 0.0
 }
 
+/// The engine's error when the microphone stops.
+pub const MIC_LOST: str = "Micro indisponible"
+
 /// Orders to the engine.
 @derive(Eq, Show)
 pub enum EngineCmd {

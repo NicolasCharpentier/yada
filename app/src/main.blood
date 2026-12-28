@@ -5,7 +5,7 @@ const HELP: str = """
     yada — local voice dictation for macOS
 
       (no option)              starts the app; Cmd+D starts and stops dictation
-      --theme ID               gallium (the default), or base, the example to start from
+      --theme ID               gallium (the default), reflet, or base, the example to start from
       --shortcut cmd+d         for this launch only, whatever the settings window has stored
       --dark | --light         forces the appearance
       --demo                   plays all the states in a loop, without mic or model

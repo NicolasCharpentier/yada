@@ -30,7 +30,7 @@ priv fn engrave(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canva
 /// The metal of the dictation: opening and `cold` at 1 for a plate, at 0 for a drop.
 priv fn metal(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, time: f32, night: f32) {
     let r = yada.canvas.Rect { x: cx - dl, y: cy - dh, l: 2.0 * dl, h: 2.0 * dh }.margin(50.0)
-    t.layer("gallium.body", r, [cx, cy, dl, dh, cold, cold, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, time, if cold > 0.5 { 0.7 } else { time }, r.x, r.y, night])
+    t.layer("gallium.body", r, [cx, cy, dl, dh, cold, cold, 1.0, 0.0, 0.0, 0.0, 1.0, 1.0, 1.0, time, if cold > 0.5 { 0.7 } else { time }, r.x, r.y, night, 0.0])
 }
 
 priv fn bold() -> yada.canvas.Typeface { avenir(15.0, 600.0) }

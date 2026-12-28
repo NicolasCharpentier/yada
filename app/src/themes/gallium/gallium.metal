@@ -4,7 +4,7 @@
 //
 // Parameters of `body`: 0-1 center, 2-3 half size, 4 cold, 5 opening, 6 opacity, 7 voice, 8 tilt, 9 last
 // light (finalizing), 10-12 validation passages, 13 liquid time, 14 ridge time, 15-16 layer origin, 17
-// night (0 to 1).
+// night (0 to 1), 18 red light under the panel (0 to 1; only "Reflet" has one).
 static inline float gauss(float x) { return exp(-x * x); }
 static inline float metal_grain(float2 p) {
     float2 q = fract(p * float2(0.103, 0.108));
@@ -105,6 +105,13 @@ CANVAS(body) {
     }
     c += mix(float3(0.41, 0.50, 0.68), float3(0.30, 0.32, 0.36), night) * flash * gauss((depth - 4.0) * 0.34) * (1.0 - 0.6 * face);
     c = mix(c, mix(float3(0.98, 0.99, 1.0), float3(0.30, 0.31, 0.34), night), 0.45 * chisel * face);
+    // A red light under the panel: a stroke along the lower edge, a faint pool on the face.
+    if (p[18] > 0.0) {
+        float3 red = mix(float3(0.86, 0.10, 0.07), float3(1.0, 0.20, 0.14), night);
+        float glow = p[18] * smoothstep(0.5, 1.0, opened), stroke = 1.0 - smoothstep(0.6, 4.2, depth);
+        c = mix(c, red, glow * stroke * smoothstep(0.55, 0.95, fy) * min(1.0, 0.95 * gauss(c0.x / 46.0) + 0.30 * gauss(c0.x / 120.0)));
+        c = mix(c, red, glow * face * 0.20 * gauss(c0.x / 84.0) * exp(-(b.y - c0.y) / 13.0));
+    }
     return color(saturate(c), saturate(mix(shadow, 1.0, coverage) * alpha));
 }
 

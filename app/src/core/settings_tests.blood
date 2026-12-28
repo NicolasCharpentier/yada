@@ -168,6 +168,16 @@ priv fn plugged(names: [str]) -> yada.contracts.Inputs {
     r
 }
 
+test "settings and permissions: placed on the current screen, even before any dictation" {
+    let s = yada.session.Session.new()
+    s.show_settings(1.0)
+    assert s.take().contains(Order.FindScreen)
+    s.settle(yada.contracts.Screen { x: 0.0, y: 0.0, l: 1920.0, h: 1080.0, bottom: 0.0 })
+    assert s.state.l == 1920.0 && s.state.h == 1080.0
+    s.show_permissions(2.0)
+    assert s.take().contains(Order.FindScreen)
+}
+
 test "settings: the microphone, unplugged then back" {
     provide { yada.canvas.Native } {
         let s = opened()

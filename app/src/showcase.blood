@@ -262,7 +262,7 @@ pub fn open(departure: yada.themes.Theme, dark: Option<bool>) -> u8 needs { ui.W
         for x in std.mem.take(mut m.entries) {
             match x {
                 .Theme { d } => {
-                    let all = yada.themes.all()
+                    let all = yada.themes.selectable()
                     let n = all.len().to_i32()
                     let i: i32 = 0
                     for k in 0..all.len() { if all[k] == page.theme { i = k.to_i32() } }

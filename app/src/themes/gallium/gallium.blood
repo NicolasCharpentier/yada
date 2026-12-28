@@ -5,7 +5,7 @@
 namespace yada.themes.gallium
 
 /// Half width of the open panel: 292 pt column and 24 pt margins.
-const HALF_W: f32 = 170.0
+pub const HALF_W: f32 = 170.0
 const COLUMN: f32 = 292.0
 const MARGIN_X: f32 = 24.0
 /// Text margin, top and bottom.
@@ -16,7 +16,7 @@ const ROW: f32 = 32.0
 
 /// Gestures are written in nominal time (the mockup's) and played faster.
 const SEND_SPEED: f32 = 1.6
-const OPENING_SPEED: f32 = 1.6
+pub const OPENING_SPEED: f32 = 1.6
 const IMPACT: f32 = 0.96
 const FADE: f32 = 0.085
 const COPIED: f32 = 1.64
@@ -44,15 +44,18 @@ pub fn cadence() -> yada.contracts.Cadence {
 
 // ---- The metal --------------------------------------------------------------------------------
 
-/// Shape and material of the metal at the current instant, in window coordinates.
+/// Shape and material of the metal at the current instant, in window coordinates. "Reflet" draws with it too.
 @derive(Copy)
-priv struct Gesture { cx: f32, cy: f32, dl: f32, dh: f32, cold: f32, opening: f32, alpha: f32, tilt: f32, editing: f32 }
+pub struct Gesture { pub cx: f32, pub cy: f32, pub dl: f32, pub dh: f32, pub cold: f32, pub opening: f32, pub alpha: f32, pub tilt: f32, pub editing: f32 }
 
 /// Nominal time since the sending or the copy; negative before.
 priv fn send_time(e: yada.state.State) -> f32 { if e.phase is .Sending | .Copied { std.f32.max(e.age(), 0.0) * SEND_SPEED } else { -1.0 } }
 
 /// Action row: 0 absent, 1 engraved.
-priv fn row(e: yada.state.State) -> f32 { e.edit_spring(0.5, 0.84) * (1.0 - yada.curves.gentle(0.16, 0.46, send_time(e))) }
+pub fn row(e: yada.state.State) -> f32 { e.edit_spring(0.5, 0.84) * (1.0 - yada.curves.gentle(0.16, 0.46, send_time(e))) }
+
+/// Half height of the open panel; `row`: action row, 0 to 1.
+pub fn half_height(e: yada.state.State, row: f32) -> f32 { (LH * e.lines.x + 2.0 * MARGIN + ROW * row) * 0.5 }
 
 priv fn gesture(e: yada.state.State) -> Gesture {
     let ta = (e.t - e.appeared_at).to_f32()
@@ -63,7 +66,7 @@ priv fn gesture(e: yada.state.State) -> Gesture {
     let d = if e.opened_at.is_some() { e.from(e.opened_at) * OPENING_SPEED } else { 0.0 }
     let ouv = yada.curves.gentle(0.0, 0.5, d)
     let editing = row(e)
-    let height = (LH * e.lines.x + 2.0 * MARGIN + ROW * editing) * 0.5
+    let height = half_height(e, editing)
     let l = yada.curves.lerp((27.0 + 6.0 * v) * birth, HALF_W, ouv)
     let h = yada.curves.lerp((24.5 - 1.5 * v) * birth, height, ouv)
     let y = yada.curves.lerp(bottom0 + 18.0 - 47.0 * birth - 3.0 * v, bottom0 - 6.0 * editing - height, ouv)
@@ -114,7 +117,7 @@ priv fn gesture(e: yada.state.State) -> Gesture {
 priv fn passage(e: yada.state.State, date: f64) -> f32 { yada.curves.gentle(0.0, PASSAGE, (e.t - date).to_f32()) }
 
 /// Place of the shader layer: it follows the metal, so as not to process the whole screen.
-priv fn sublayer(e: yada.state.State, g: Gesture) -> yada.canvas.Rect {
+pub fn sublayer(e: yada.state.State, g: Gesture) -> yada.canvas.Rect {
     let l = 2.0 * HALF_W + 108.0
     let h = std.f32.max(2.0 * g.dh + 112.0, 224.0)
     yada.canvas.Rect {
@@ -125,7 +128,8 @@ priv fn sublayer(e: yada.state.State, g: Gesture) -> yada.canvas.Rect {
     }
 }
 
-priv fn metal(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas) {
+/// `red`: glow of a red light under the panel, reflected by its lower edge.
+pub fn metal(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas, red: f32 = 0.0) {
     let r = sublayer(e, g)
     let v = e.validations()
     let phases: Vec<f32> = [1.0, 1.0, 1.0]
@@ -138,7 +142,7 @@ priv fn metal(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas) {
         ridges = std.f32.min(liquid, (o - e.appeared_at).to_f32() + 0.7)
         if e.sent_at.is_some() { ridges += std.f32.max(e.from(e.sent_at), 0.0) }
     }
-    t.layer("gallium.body", r, [g.cx, g.cy, g.dl, g.dh, g.cold, g.opening, g.alpha, e.level, g.tilt, end, phases[0], phases[1], phases[2], liquid, ridges, r.x, r.y, e.dark])
+    t.layer("gallium.body", r, [g.cx, g.cy, g.dl, g.dh, g.cold, g.opening, g.alpha, e.level, g.tilt, end, phases[0], phases[1], phases[2], liquid, ridges, r.x, r.y, e.dark, red])
 }
 
 // ---- The engraving ----------------------------------------------------------------------------
@@ -327,18 +331,18 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     let withdrawal = e.phase is .Cancellation
     if withdrawal { t.group(sublayer(e, g)) }
     metal(e, g, mut t)
-    engrave_face(e, g, mut t)
+    // The text fades out at the start of the sending.
+    engrave_face(e, g, mut t, 1.0 - yada.curves.gentle(0.11, 0.23, send_time(e)))
     if withdrawal { t.finish_group(1.0 - yada.curves.sat(e.age() / cadence().cancellation)) }
 }
 
-priv fn engrave_face(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+/// Everything engraved in the face, `a`: its opacity.
+pub fn engrave_face(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas, a: f32) needs { yada.canvas.Native } {
     let te = send_time(e)
     if e.phase is .Copied && te >= 0.44 {
         copied_text(g, mut t, te, e.dark)
         return
     }
-    // The text fades out at the start of the sending.
-    let a = 1.0 - yada.curves.gentle(0.11, 0.23, te)
     if a <= 0.0 || e.opened_at.is_none() || e.from(e.opened_at) < FIRST_WORD_DELAY * 0.5 { return }
     let x = g.cx - HALF_W + MARGIN_X
     let y = g.cy - g.dh + MARGIN
@@ -352,8 +356,9 @@ priv fn engrave_face(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas)
     if g.editing > 0.01 { actions(e, g, mut t, a) }
 }
 
-pub fn zones(e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Native } {
-    let g = gesture(e)
+pub fn zones(e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Native } { zones_of(e, gesture(e)) }
+
+pub fn zones_of(e: yada.state.State, g: Gesture) -> yada.contracts.Zones needs { yada.canvas.Native } {
     let a = actions_place(e, g)
     yada.contracts.Zones {
         panel: yada.canvas.Rect { x: g.cx - g.dl, y: g.cy - g.dh, l: 2.0 * g.dl, h: 2.0 * g.dh }

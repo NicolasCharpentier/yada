@@ -1,0 +1,146 @@
+/// The "reflet" theme: a small recording light at the bottom of the screen, grey while the models load, red
+/// once Yada listens. At the first word a drop leaves it and spreads into Gallium's panel, whose lower edge
+/// reflects the red. On sending, the panel folds back onto the light, which fires a ray at the caret.
+/// The metal, the engraving, the settings and the permissions are Gallium's.
+namespace yada.themes.reflet
+
+const RADIUS: f32 = 5.5
+/// From the bottom margin up to the center of the light, then from there up to the panel.
+const LAMP_UP: f32 = 6.0
+const PANEL_UP: f32 = 22.0
+
+/// The sending, in seconds: the ray leaves, touches the caret, then goes out from its source. All of it fits
+/// before the panel withdraws, since the paste waits for that.
+const LEAVES: f32 = 0.15
+const TOUCHES: f32 = 0.27
+const SENDING: f32 = 0.36
+/// No field: "Texte copié" shows in a small piece, which then folds back onto the light.
+const FOLD: f32 = 0.84
+const COPIED: f32 = 1.06
+
+pub fn layout() -> yada.contracts.Layout { yada.themes.gallium.layout() }
+
+pub fn cadence() -> yada.contracts.Cadence { yada.contracts.Cadence { impact: TOUCHES, sending: SENDING, copied: COPIED, cancellation: 0.045 } }
+
+/// The folders whose shaders this theme draws with.
+pub fn shaders() -> Vec<str> { ["reflet", "gallium"] }
+
+// ---- The light --------------------------------------------------------------------------------
+
+@derive(Copy)
+priv struct Lamp { x: f32, y: f32, r: f32, lit: f32, halo: f32, alpha: f32 }
+
+priv fn sent(e: yada.state.State) -> f32 { if e.phase is .Sending { std.f32.max(e.age(), 0.0) } else { -1.0 } }
+
+priv fn copied(e: yada.state.State) -> f32 { if e.phase is .Copied { std.f32.max(e.age(), 0.0) } else { -1.0 } }
+
+priv fn lamp(e: yada.state.State) -> Lamp {
+    let ta = (e.t - e.appeared_at).to_f32()
+    let ready = if e.ready_at.is_some() { yada.curves.gentle(0.0, 0.3, e.from(e.ready_at)) } else { 0.0 }
+    // Red says "I am recording": it goes out with the microphone.
+    let recording = ready * (1.0 - std.f32.max(e.finish_eased(0.0, 0.35), e.edit_eased(0.0, 0.35))) * (1.0 - e.deaf(0.3))
+    let fires = yada.curves.gentle(0.02, 0.16, sent(e))
+    let waits = 1.0 - ready
+    let size = yada.curves.lerp(1.0 + 0.1 * std.f32.sin(5.0 * ta), 1.0 + 0.1 * e.level, ready)
+    let end = std.f32.max(yada.curves.gentle(TOUCHES + 0.02, SENDING, sent(e)), yada.curves.gentle(COPIED - 0.12, COPIED, copied(e)))
+    Lamp {
+        x: e.l * 0.5
+        y: e.h - e.bottom_margin - LAMP_UP + 1.6 * std.f32.sin(3.2 * ta) * waits
+        r: RADIUS * yada.curves.spring(ta, 0.4, 0.7) * size
+        lit: std.f32.max(recording, fires)
+        halo: 0.8 + 0.7 * e.level + 0.9 * fires
+        alpha: yada.curves.gentle(0.0, 0.12, ta) * (1.0 - end)
+    }
+}
+
+
+/// How red the light is, 0 to 1.
+pub fn lit(e: yada.state.State) -> f32 { lamp(e).lit }
+
+priv fn light(a: Lamp, mut t: yada.canvas.Canvas) {
+    if a.alpha <= 0.0 || a.r <= 0.1 { return }
+    let r = yada.canvas.Rect { x: std.f32.floor(a.x - 28.0), y: std.f32.floor(a.y - 28.0), l: 56.0, h: 56.0 }
+    t.layer("reflet.lamp", r, [a.x - r.x, a.y - r.y, a.r, a.lit, a.halo, a.alpha])
+}
+
+// ---- The panel --------------------------------------------------------------------------------
+
+/// The metal at this instant: a drop above the light, the panel, then a slit that folds onto the light.
+priv fn gesture(e: yada.state.State) -> yada.themes.gallium.Gesture {
+    let x = e.l * 0.5
+    let source = e.h - e.bottom_margin - LAMP_UP
+    let d = if e.opened_at.is_some() { e.from(e.opened_at) } else { 0.0 }
+    let nominal = d * yada.themes.gallium.OPENING_SPEED
+    let open = yada.curves.gentle(0.0, 0.5, nominal)
+    let row = yada.themes.gallium.row(e)
+    let height = yada.themes.gallium.half_height(e, row)
+    let l = yada.curves.lerp(7.0, yada.themes.gallium.HALF_W, open)
+    let h = yada.curves.lerp(7.0, height, open)
+    let y = yada.curves.lerp(source - 14.0, source - PANEL_UP - height, open)
+    let c = copied(e)
+    if c >= 0.0 {
+        let k = yada.curves.gentle(0.12, 0.32, c)
+        let bottom = yada.curves.lerp(y + h, source - PANEL_UP, k)
+        l = yada.curves.lerp(l, 79.0, k)
+        h = yada.curves.lerp(h, 23.0, k)
+        y = bottom - h
+    }
+    let fold = std.f32.max(yada.curves.gentle(0.05, 0.24, sent(e)), yada.curves.gentle(FOLD, FOLD + 0.16, c))
+    if fold > 0.0 {
+        let bottom = yada.curves.lerp(y + h, source - 9.0, fold * fold)
+        h = yada.curves.lerp(h, 1.5, fold)
+        l = yada.curves.lerp(l, 26.0, fold * fold)
+        y = bottom - h
+    }
+    let gone = std.f32.max(yada.curves.gentle(0.20, 0.28, sent(e)), yada.curves.gentle(FOLD + 0.10, FOLD + 0.18, c))
+    yada.themes.gallium.Gesture {
+        cx: x
+        cy: y
+        dl: l
+        dh: h
+        cold: yada.curves.gentle(0.13, 0.69, nominal)
+        opening: open
+        alpha: if e.opened_at.is_some() { yada.curves.gentle(0.0, 0.1, d) * (1.0 - gone) } else { 0.0 }
+        tilt: 0.0
+        editing: row
+    }
+}
+
+// ---- The shot ---------------------------------------------------------------------------------
+
+priv fn shot(e: yada.state.State, a: Lamp, mut t: yada.canvas.Canvas) {
+    let s = sent(e)
+    let .Some(c) = e.target else { return }
+    let tip = yada.curves.gentle(LEAVES, TOUCHES, s)
+    if tip <= 0.0 { return }
+    let leaving = yada.curves.gentle(TOUCHES + 0.03, SENDING, s)
+    let tail = yada.curves.lerp(0.02, 1.0, leaving)
+    let r = yada.canvas.Rect { x: std.f32.floor(std.f32.min(a.x, c.x)), y: std.f32.floor(std.f32.min(a.y, c.y)), l: std.f32.ceil(std.f32.abs(c.x - a.x)) + 1.0, h: std.f32.ceil(std.f32.abs(c.y - a.y)) + 1.0 }.margin(24.0)
+    let x = a.x - r.x
+    let y = a.y - r.y
+    let u = c.x - r.x
+    let v = c.y - r.y
+    let from = std.f32.min(tail, tip)
+    t.layer("reflet.shot", r, [yada.curves.lerp(x, u, from), yada.curves.lerp(y, v, from), yada.curves.lerp(x, u, tip), yada.curves.lerp(y, v, tip), x, y, u, v, 1.0 - yada.curves.gentle(0.7, 1.0, leaving), yada.curves.gentle(TOUCHES - 0.03, TOUCHES, s) * (1.0 - leaving)])
+}
+
+// ---- Theme contract ---------------------------------------------------------------------------
+
+pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
+    let g = gesture(e)
+    let a = lamp(e)
+    // Escape: the light and the panel fade out as one.
+    let withdrawal = e.phase is .Cancellation
+    if withdrawal { t.group(yada.themes.gallium.sublayer(e, g)) }
+    light(a, mut t)
+    if g.alpha > 0.002 {
+        yada.themes.gallium.metal(e, g, mut t, a.lit * (0.62 + 0.38 * e.level))
+        yada.themes.gallium.engrave_face(e, g, mut t, 1.0 - yada.curves.gentle(0.0, 0.09, std.f32.max(sent(e), copied(e))))
+    }
+    shot(e, a, mut t)
+    if withdrawal { t.finish_group(1.0 - yada.curves.sat(e.age() / cadence().cancellation)) }
+}
+
+pub fn zones(e: yada.state.State) -> yada.contracts.Zones needs { yada.canvas.Native } { yada.themes.gallium.zones_of(e, gesture(e)) }
+
+pub fn interface(e: yada.state.State, mut v: ui.View<yada.Msg>) {}

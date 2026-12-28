@@ -7,6 +7,8 @@ pub enum Order {
     Engine { cmd: yada.contracts.EngineCmd }
     /// Find the caret and the screen, then call `Session.locate` back.
     Locate
+    /// Find the screen the user is on, then call `Session.settle` back.
+    FindScreen
     /// Give the keyboard to the panel, or take it back.
     Keyboard { is_active: bool }
     Copy { text: str }
@@ -146,7 +148,9 @@ priv fn Session.start(mut s: Session, prefix: str, t: f64) {
     s.heard = false
     s.state.loading = false
     s.state.start(prefix, t)
-    if refused { s.state.report_signal(MIC_REFUSED, t) }
+    // Already there: ready from the first frame, not from now on.
+    s.state.ready_at = if s.preview_ready || s.models is .Ready { .Some(t - 10.0) } else { .None }
+    if refused { s.state.report_signal(MIC_REFUSED, t, true) }
 }
 
 /// Reply to `Order.Locate`.
@@ -156,6 +160,12 @@ pub fn Session.locate(mut s: Session, r: yada.contracts.Locating, screen: yada.c
     s.state.h = screen.h
     s.state.bottom_margin = screen.bottom + margin
     s.state.target = if r.field { .Some(yada.contracts.Target { x: r.x - screen.x, y: r.y - screen.y + r.h * 0.5, half_h: std.f32.max(r.h * 0.5, 6.0) }) } else { .None }
+}
+
+/// Reply to `Order.FindScreen`.
+pub fn Session.settle(mut s: Session, screen: yada.contracts.Screen) {
+    s.state.l = screen.l
+    s.state.h = screen.h
 }
 
 pub fn Session.cancel(mut s: Session, t: f64) {
@@ -212,7 +222,7 @@ pub fn Session.engine(mut s: Session, r: yada.contracts.Reply, t: f64) {
         }
         .Error { message } | .Failure { message } => {
             s.error = message.clone()
-            if awaits { s.state.report_signal(message, t) }
+            if awaits { s.state.report_signal(message, t, message == yada.contracts.MIC_LOST) }
         }
     }
 }
@@ -237,6 +247,7 @@ priv fn Session.monitor(mut s: Session, t: f64) {
     let ready = s.preview_ready || s.models is .Ready
     let long = age >= LOADING_VISIBLE_S
     s.state.loading = listening && !ready && long
+    if listening && ready && s.state.ready_at.is_none() { s.state.ready_at = .Some(std.f64.max(s.preview_ready_at, s.started_at)) }
     if ready && s.state.loading_seen && t - s.preview_ready_at >= LOADING_LINGER_S { s.state.loading_seen = false }
     if ready && s.state.error == LONG_LOADING || s.heard && s.state.error == MIC_SILENT {
         s.state.error = ""
@@ -248,7 +259,7 @@ priv fn Session.monitor(mut s: Session, t: f64) {
         let alert = if listening && !s.heard && age >= MIC_MAX_S { MIC_SILENT } else if !ready && age >= LOADING_MAX_S { LONG_LOADING } else { "" }
         if !alert.is_empty() {
             s.error = alert.clone()
-            s.state.report_signal(alert, t)
+            s.state.report_signal(alert, t, alert == MIC_SILENT)
         }
     }
     let wanted = long && (listening && !ready || ends && !(s.models is .Ready) || (listening || ends) && !s.state.error.is_empty())
@@ -409,6 +420,7 @@ pub fn Session.show_permissions(mut s: Session, t: f64) {
     s.state.view = .Permissions
     s.state.appeared_at = t
     s.state.t = t
+    s.sort_out(.FindScreen)
     s.sort_out(.Keyboard { is_active: true })
 }
 
@@ -509,6 +521,7 @@ pub fn Session.show_settings(mut s: Session, t: f64) {
     s.state.view = .Settings
     s.state.appeared_at = t
     s.state.t = t
+    s.sort_out(.FindScreen)
     s.sort_out(.Keyboard { is_active: true })
 }
 

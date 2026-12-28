@@ -141,7 +141,14 @@ pub const ONSET_LIFE: f64 = 3.0
 
 /// A message in place of the text. It stays in the state while it fades out.
 @derive(Eq, Show)
-pub struct Message { pub text: str, pub error: bool, pub a: f64, pub end: Option<f64> = .None }
+pub struct Message {
+    pub text: str
+    pub error: bool
+    pub a: f64
+    pub end: Option<f64> = .None
+    /// The microphone gives nothing: what is said is lost.
+    pub deaf: bool = false
+}
 
 /// Opacity of a message: it appears between `from` and `a` seconds, and fades out in `output`. A hint
 /// fades out twice as fast: the first words arrive in its place.
@@ -218,6 +225,8 @@ pub struct State {
 
     /// The models are not ready (audio is already being recorded).
     pub loading: bool = false
+    /// The dictation is being transcribed since then: a light can turn on. `.None` while the models load.
+    pub ready_at: Option<f64> = .None
     /// `loading` has been true during this dictation.
     pub loading_seen: bool = false
     pub error: str = ""
@@ -308,10 +317,15 @@ pub fn State.validations(e: State) -> Vec<f64> {
 }
 
 /// Progress 0..1 of the switch to the error, over `duration` seconds; goes back to 0 once it is forgotten.
-pub fn State.in_error(e: State, duration: f32) -> f32 {
+pub fn State.in_error(e: State, duration: f32) -> f32 { e.error_share(duration, false) }
+
+/// The same, for the errors that say the microphone gives nothing.
+pub fn State.deaf(e: State, duration: f32) -> f32 { e.error_share(duration, true) }
+
+priv fn State.error_share(e: State, duration: f32, deaf: bool) -> f32 {
     let k: f32 = 0.0
     for m in e.messages {
-        if !m.error { continue }
+        if !m.error || deaf && !m.deaf { continue }
         k += yada.curves.gentle(0.0, duration, (e.t - m.a).to_f32())
         if m.end is .Some(f) { k -= yada.curves.gentle(0.0, duration, (e.t - f).to_f32()) }
     }
@@ -547,11 +561,12 @@ pub fn State.hear(mut e: State, level: f32, t: f64) {
 /// The voice starts: the panel opens without waiting for the first word.
 pub fn State.speak(mut e: State, t: f64) { if e.opened_at.is_none() { e.opened_at = .Some(t) } }
 
-pub fn State.report_signal(mut e: State, error: str, t: f64) {
+/// `deaf`: the microphone gives nothing.
+pub fn State.report_signal(mut e: State, error: str, t: f64, deaf: bool = false) {
     if e.error != error {
         e.error_at = .Some(t)
         e.finish_messages(true, t)
-        if !error.is_empty() { e.messages.push(Message { text: error.clone(), error: true, a: t }) }
+        if !error.is_empty() { e.messages.push(Message { text: error.clone(), error: true, a: t, deaf: deaf }) }
     }
     e.error = error.clone()
     if e.opened_at.is_none() { e.opened_at = .Some(t) }

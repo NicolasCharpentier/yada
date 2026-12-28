@@ -32,7 +32,9 @@ priv struct Magnitude { i: u64, threshold: f32 }
 priv fn g(i: u64, threshold: f32) -> Magnitude { Magnitude { i: i, threshold: threshold } }
 
 priv fn magnitudes(name: str) -> Vec<Magnitude> {
-    if name == "gallium.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(4, TINT), g(5, TINT), g(6, TINT), g(7, TINT), g(9, 0.15), g(13, 0.1), g(14, 0.1)] }
+    if name == "gallium.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(4, TINT), g(5, TINT), g(6, TINT), g(7, TINT), g(9, 0.15), g(13, 0.1), g(14, 0.1), g(18, TINT)] }
+    if name == "reflet.lamp" { return [g(2, PLACE), g(3, TINT), g(4, 0.3), g(5, TINT)] }
+    if name == "reflet.shot" { return [g(8, TINT), g(9, TINT)] }
     if name == "base.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(5, TINT)] }
     []
 }
@@ -47,7 +49,9 @@ priv fn piece(t: yada.canvas.Trace) -> f32 {
 priv fn material(t: yada.canvas.Trace) -> f32 {
     let p = t.p
     if t.name == "gallium.body" { return t.veil * p[6] * yada.curves.sat(std.f32.min(p[2], p[3]) / 12.0) }
-    if t.name == "base.body" { return t.veil * p[5] }
+    if t.name == "base.body" || t.name == "reflet.lamp" { return t.veil * p[5] }
+    // The ray is born with no length.
+    if t.name == "reflet.shot" { return t.veil * p[8] * yada.curves.sat((std.f32.abs(p[2] - p[0]) + std.f32.abs(p[3] - p[1])) / 24.0) }
     0.0
 }
 

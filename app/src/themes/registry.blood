@@ -4,22 +4,23 @@
 namespace yada.themes
 
 @derive(Copy, Eq, Show)
-pub enum Theme { Base, Gallium }
+pub enum Theme { Base, Gallium, Reflet }
 
 /// Theme used when there is no option and no saved choice.
 pub const FALLBACK: Theme = .Gallium
 
 /// The ones offered in the menu and remembered. With a single one, the menu section disappears.
 /// The others can still be launched with `--theme`.
-pub fn selectable() -> Vec<Theme> { [Theme.Gallium] }
+pub fn selectable() -> Vec<Theme> { [Theme.Gallium, Theme.Reflet] }
 
-pub fn all() -> Vec<Theme> { [Theme.Base, Theme.Gallium] }
+pub fn all() -> Vec<Theme> { [Theme.Base, Theme.Gallium, Theme.Reflet] }
 
 /// Id: folder name, shader prefix, value of `--theme`.
 pub fn Theme.id(t: Theme) -> str {
     match t {
         .Base => "base"
         .Gallium => "gallium"
+        .Reflet => "reflet"
     }
 }
 
@@ -28,6 +29,7 @@ pub fn Theme.name(t: Theme) -> str {
     match t {
         .Base => "Base (example)"
         .Gallium => "Gallium"
+        .Reflet => "Reflet"
     }
 }
 
@@ -36,11 +38,15 @@ pub fn from_id(id: str) -> Option<Theme> {
     .None
 }
 
+/// Folders of the shaders it draws with.
+pub fn Theme.shaders(t: Theme) -> Vec<str> { if t is .Reflet { yada.themes.reflet.shaders() } else { [t.id()] } }
+
 /// Typography and column; constant for a theme.
 pub fn Theme.layout(t: Theme) -> yada.contracts.Layout {
     match t {
         .Base => yada.themes.base.layout()
         .Gallium => yada.themes.gallium.layout()
+        .Reflet => yada.themes.reflet.layout()
     }
 }
 
@@ -49,6 +55,7 @@ pub fn Theme.cadence(t: Theme) -> yada.contracts.Cadence {
     match t {
         .Base => yada.themes.base.cadence()
         .Gallium => yada.themes.gallium.cadence()
+        .Reflet => yada.themes.reflet.cadence()
     }
 }
 
@@ -58,6 +65,7 @@ pub fn Theme.draw(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) nee
     match th {
         .Base => yada.themes.base.draw(e, mut t)
         .Gallium => yada.themes.gallium.draw(e, mut t)
+        .Reflet => yada.themes.reflet.draw(e, mut t)
     }
 }
 
@@ -65,7 +73,7 @@ pub fn Theme.draw(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) nee
 pub fn Theme.draw_permissions(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     match th {
         .Base => yada.themes.base.draw_permissions(e, mut t)
-        .Gallium => yada.themes.gallium.draw_permissions(e, mut t)
+        .Gallium | .Reflet => yada.themes.gallium.draw_permissions(e, mut t)
     }
 }
 
@@ -73,14 +81,14 @@ pub fn Theme.draw_permissions(th: Theme, e: yada.state.State, mut t: yada.canvas
 pub fn Theme.draw_settings(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     match th {
         .Base => yada.themes.base.draw_settings(e, mut t)
-        .Gallium => yada.themes.gallium.settings.draw(e, mut t)
+        .Gallium | .Reflet => yada.themes.gallium.settings.draw(e, mut t)
     }
 }
 
 pub fn Theme.settings_zones(th: Theme, e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     match th {
         .Base => yada.themes.base.settings_zones(e)
-        .Gallium => yada.themes.gallium.settings.zones(e)
+        .Gallium | .Reflet => yada.themes.gallium.settings.zones(e)
     }
 }
 
@@ -89,13 +97,14 @@ pub fn Theme.zones(th: Theme, e: yada.state.State) -> yada.contracts.Zones needs
     match th {
         .Base => yada.themes.base.zones(e)
         .Gallium => yada.themes.gallium.zones(e)
+        .Reflet => yada.themes.reflet.zones(e)
     }
 }
 
 pub fn Theme.permissions_zones(th: Theme, e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } {
     match th {
         .Base => yada.themes.base.permissions_zones(e)
-        .Gallium => yada.themes.gallium.permissions_zones(e)
+        .Gallium | .Reflet => yada.themes.gallium.permissions_zones(e)
     }
 }
 
@@ -106,6 +115,7 @@ pub fn Theme.interface(th: Theme, e: yada.state.State, mut v: ui.View<yada.Msg>)
     match th {
         .Base => yada.themes.base.interface(e, mut v)
         .Gallium => yada.themes.gallium.interface(e, mut v)
+        .Reflet => yada.themes.reflet.interface(e, mut v)
     }
 }
 

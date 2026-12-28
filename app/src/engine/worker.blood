@@ -266,7 +266,7 @@ pub fn Worker.process(mut o: Worker, move m: Msg, t: f64) {
             .Start { .. } | .Quit => {}
         }
         .Audio { generation, pcm } => if generation == g && listening { o.audio(move pcm, t) }
-        .MicLost { generation } => if generation == g && listening { o.say(.Error { message: "Micro indisponible" }) }
+        .MicLost { generation } => if generation == g && listening { o.say(.Error { message: yada.contracts.MIC_LOST.clone() }) }
         .PreviewLoaded { batch, error } => if batch == o.batch { o.loaded(true, error, t) }
         .FinalLoaded { batch, error } => if batch == o.batch { o.loaded(false, error, t) }
         .Preview { generation, chunk, received, text } => if generation == g && g != 0 {

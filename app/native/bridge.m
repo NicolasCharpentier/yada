@@ -155,6 +155,12 @@ void yp_screen(float x, float y, float *o, size_t n) {
     }
 }
 
+// Same screen description, for the one the pointer is on.
+void yp_pointer_screen(float *o, size_t n) {
+    NSPoint s = NSEvent.mouseLocation;
+    yp_screen(s.x, NSMaxY(NSScreen.screens.firstObject.frame) - s.y, o, n);
+}
+
 // ---- Trials and clipboard ----------------------------------------------------------------
 // Proof: a keystroke placed in our own app's queue (never the system's). Blood reads keys from
 // that queue: `sendEvent:` would hide them from it.

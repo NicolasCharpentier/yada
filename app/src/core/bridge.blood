@@ -22,6 +22,7 @@ pub extern service Panel {
     fn zones(host: u64, z: [f32]) = "yp_zones"
     fn dark() -> u32 = "yp_dark"
     fn screen(x: f32, y: f32, mut o: [f32]) = "yp_screen"
+    fn pointer_screen(mut o: [f32]) = "yp_pointer_screen"
     fn shortcut(s: [u8]) -> i32 = "yp_shortcut"
     fn shortcut_label(s: [u8], mut o: [u8]) -> u64 = "yp_shortcut_label"
     fn capture(is_active: u32) = "yp_capture"
@@ -43,6 +44,13 @@ pub fn send(evts: std.sync.Sink<yada.contracts.Reply>, dictation: u64, move e: y
 pub fn screen(x: f32, y: f32) -> yada.contracts.Screen needs { Panel } {
     let o: Vec<f32> = Vec.filled<f32>(6, 0.0)
     Panel.screen(x, y, mut o.items.slice_mut(0, 6))
+    yada.contracts.Screen { x: o[0], y: o[1], l: o[2], h: o[3], bottom: o[4], y_appkit: o[5] }
+}
+
+/// The screen the pointer is on.
+pub fn pointer_screen() -> yada.contracts.Screen needs { Panel } {
+    let o: Vec<f32> = Vec.filled<f32>(6, 0.0)
+    Panel.pointer_screen(mut o.items.slice_mut(0, 6))
     yada.contracts.Screen { x: o[0], y: o[1], l: o[2], h: o[3], bottom: o[4], y_appkit: o[5] }
 }
 

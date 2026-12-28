@@ -158,6 +158,11 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
                 let e = v.screen
                 v.session.locate(spot, e, 40.0)
             }
+            .FindScreen => {
+                v.screen = yada.bridge.pointer_screen()
+                let e = v.screen
+                v.session.settle(e)
+            }
             // The demo never takes the keyboard: the user keeps typing elsewhere.
             .Keyboard { .. } if demo => {}
             .Keyboard { is_active } => {
@@ -237,7 +242,7 @@ priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
 /// go through the same paths as the app: a dry paint of them is enough.
 priv fn prepare(th: yada.themes.Theme, host: u64, e: yada.contracts.Screen, mut canvas: yada.canvas.Canvas) needs { yada.canvas.Native, yada.bridge.Thread } {
     let start = yada.bridge.Thread.now()
-    yada.canvas.Native.prepare(th.id())
+    for folder in th.shaders() { yada.canvas.Native.prepare(folder) }
     for name in ["loading", "dictation", "editing", "sending", "copied", "error", "permissions", "permissions-granted", "settings"] {
         if yada.scenes.scene(name) is .Some(sc) {
             let s = yada.scenes.replay(sc, th, e.l, e.h, false, sc.a)
