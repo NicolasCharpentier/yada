@@ -121,7 +121,7 @@ priv fn begin(mut o: yada.engine.worker.Worker, dictation: u64, prefix: str, r: 
     o.dictation = dictation
     let missed = r.missed()
     if !missed.is_empty() {
-        o.refuse(prefix, missed, "$missed dans ~/Library/Caches/yada/modeles")
+        o.refuse(prefix, missed, "$missed dans ~/Library/Application Support/yada/modeles")
         return
     }
     let before = yada.bridge.Thread.now()

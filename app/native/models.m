@@ -6,6 +6,7 @@
 #include <errno.h>
 #include <fcntl.h>
 #include <stdatomic.h>
+#include <sys/clonefile.h>
 #include <sys/file.h>
 #include <sys/mount.h>
 #include <sys/stat.h>
@@ -168,10 +169,30 @@ static uint64_t lacking(NSString *folder, uint64_t needed) {
     return room >= needed + SPARE ? 0 : needed + SPARE - room;
 }
 
+// 3 GB that can be downloaded again have no business in Time Machine.
+static void spare_backups(NSString *folder) { [[NSURL fileURLWithPath:folder isDirectory:YES] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil]; }
+
+// Takes a model from the folder of earlier versions: an APFS clone, so at once, without using the disk twice, and
+// without taking the file from whoever still reads it there. `size`: the one it must have, 0 for any.
+uint32_t ym_models_adopt(const uint8_t *from, size_t nf, const uint8_t *to, size_t nt, uint64_t size) {
+    @autoreleasepool {
+        NSString *a = [[NSString alloc] initWithBytes:from length:nf encoding:NSUTF8StringEncoding], *b = [[NSString alloc] initWithBytes:to length:nt encoding:NSUTF8StringEncoding];
+        struct stat f;
+        if (stat(a.fileSystemRepresentation, &f) != 0 || !S_ISREG(f.st_mode) || (size && (uint64_t)f.st_size != size)) return 0;
+        NSString *folder = b.stringByDeletingLastPathComponent;
+        [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+        spare_backups(folder);
+        if (clonefile(a.fileSystemRepresentation, b.fileSystemRepresentation, 0) != 0) return 0;
+        say([b.lastPathComponent stringByAppendingString:@" taken from the former folder"]);
+        return 1;
+    }
+}
+
 // Until the file is here. False: it cannot be. `remaining`: bytes of the files after this one.
 static bool bring(YadaModel *m, uint64_t base, uint64_t remaining) {
     NSString *folder = m.path.stringByDeletingLastPathComponent, *part = [m.path stringByAppendingString:@".part"];
     [NSFileManager.defaultManager createDirectoryAtPath:folder withIntermediateDirectories:YES attributes:nil error:nil];
+    spare_backups(folder);
     double wait = RETRY_S;
     int damaged = 0;
     for (;;) {

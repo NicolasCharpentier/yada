@@ -15,7 +15,7 @@ the screen. Say "stop" to review them, or "valide" to send them straight to the 
 
 You need the Xcode command line tools, `cmake`, `ninja`, [Blood](app/README.md#install-blood) 0.0.23,
 and 3.1 GB of disk. At first launch, Yada downloads its two models from Hugging Face (no account) into
-`~/Library/Caches/yada/modeles/`; it is the only thing it ever fetches:
+`~/Library/Application Support/yada/modeles/`; it is the only thing it ever fetches:
 
 | Model | File |
 |---|---|

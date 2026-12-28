@@ -21,6 +21,24 @@ priv fn catalog() -> Vec<Model> {
     ]
 }
 
+/// Where the models live. Not in Caches: macOS and cleaning tools empty it.
+/// `modeles` is the on-disk folder name, kept in French.
+pub fn folder() -> str needs { std.sys.Env } { "${home()}/Library/Application Support/yada/modeles" }
+
+priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }
+
+/// The engine's settings, once the models that earlier versions kept in Caches have been taken over.
+pub fn settings() -> yada.engine.settings.Settings needs { yada.engine.Native, std.sys.Env } {
+    let r = yada.engine.settings.from_env(folder())
+    for path in r.files() {
+        if !path.starts_with("${folder()}/") || yada.engine.Native.exists(path) != 0 { continue }
+        let size: u64 = 0
+        for m in catalog() { if path.ends_with("/${m.name}") { size = m.size } }
+        let _ = yada.engine.Native.models_adopt(path.replace(folder(), "${home()}/Library/Caches/yada/modeles"), path, size)
+    }
+    r
+}
+
 /// The order for `ym_models_fetch`. Files that are not in the catalog (a model chosen for a trial) are left out.
 priv fn order(missing: Vec<str>) -> str {
     let o: Vec<str> = []

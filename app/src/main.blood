@@ -63,8 +63,7 @@ pub fn main() -> u8 {
         }
         if args.contains("--transcribe") { return yada.engine.trial.transcribe(value(args, "--transcribe") ?? "", value(args, "--model") ?? "", value(args, "--final") ?? "") }
         if args.contains("--fetch-models") {
-            // `modeles` is the on-disk folder name, kept in French.
-            return if yada.engine.download.fetch(yada.engine.settings.from_env("${std.sys.Env.var("HOME") ?? "."}/Library/Caches/yada/modeles").files()) { 0 } else { 1 }
+            return if yada.engine.download.fetch(yada.engine.download.settings().files()) { 0 } else { 1 }
         }
         if args.contains("--mic") { return yada.engine.trial.mic() }
         let dark: Option<bool> = if args.contains("--dark") { .Some(true) } else if args.contains("--light") { .Some(false) } else { .None }
@@ -132,6 +131,7 @@ pub fn main() -> u8 {
         }
         let preferences = if fake { "" } else { "$data/settings.json" }
         let chosen = yada.preferences.load(preferences).shortcut
+        let models = if fake_engine { [] } else { yada.engine.download.settings().files() }
         let options = Options {
             theme: theme
             shortcut: value(args, "--shortcut") ?? (if chosen.is_empty() { yada.shortcut.FALLBACK.clone() } else { chosen })
@@ -143,7 +143,7 @@ pub fn main() -> u8 {
             tracked: std.sys.Env.var("YADA_SMOOTHNESS").is_some()
             welcome: !fake
             checks: checks
-            models: if fake { [] } else { yada.engine.settings.from_env("$home/Library/Caches/yada/modeles").files() }
+            models: if fake { [] } else { move models }
             trial: if wav.is_empty() { "" } else { value(args, "--trial") ?? "" }
             trial_after: real(value(args, "--after"), 1.0)
             reload: args.contains("--reload")
@@ -159,8 +159,7 @@ pub fn main() -> u8 {
                 return 2
             }
         }
-        // `modeles` is the on-disk folder name, kept in French.
-        launch(options, fake, fake_engine, "$home/Library/Caches/yada/modeles")
+        launch(options, fake, fake_engine, yada.engine.download.folder())
     }
 }
 
