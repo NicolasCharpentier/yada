@@ -8,7 +8,7 @@ pub struct Request {
     pub nights: Vec<bool>
     /// Requested instant; `.None`: the scene's own.
     pub a: Option<f64>
-    /// Film: number of frames starting at `a`, one every `interval` seconds.
+    /// Film: number of frames starting at `a`, one every `interval` seconds; 0: up to the end of the scene.
     pub images: u64 = 1
     pub interval: f64 = 0.05
     pub output: str
@@ -35,19 +35,24 @@ pub fn run(d: Request) -> u64 needs { ui.WindowHost, yada.canvas.Native, yada.br
                     failures += 1
                     continue
                 }
-                for i in 0..d.images {
-                    let t = (d.a ?? scene.a) + i.to_f64() * d.interval
-                    let s = yada.scenes.replay(scene, th, d.l, d.h, night, t)
+                let from = d.a ?? scene.a
+                let images = if d.images == 0 { ((scene.duration - from) / d.interval).to_u64() } else { d.images }
+                let film = yada.film.Film.new(scene.step, th, d.l, d.h, night)
+                for i in 0..images {
+                    let t = from + i.to_f64() * d.interval
+                    // A film goes on from frame to frame; a single one is replayed as on screen.
+                    let s = if images > 1 { film.go(t); film.s.clone() } else { yada.scenes.replay(scene, th, d.l, d.h, night, t) }
                     let view = ui.Scene.open<yada.Msg>(256, d.l, d.h)
                     let kind = view.step_with(s.state, mut sh, ui.OutlineText { advance: 8.5 }) { e, v => th.interface(e, mut v) }
                     paint(th, s.state, d.backdrop, mut canvas)
+                    if name == yada.first_launch.NAME { yada.first_launch.draw(s.state, th, mut canvas) }
                     canvas.submit(host)
                     let _ = sh.present_offscreen(mut view, kind, false)
                     let base = "${d.output}/${th.id()}-$name"
                     if night { base.push("-night") }
-                    if d.images > 1 {
+                    if images > 1 {
                         base.push("-")
-                        std.text.push_u64_pad_start(mut base, i, 3, std.text.Char(48))
+                        std.text.push_u64_pad_start(mut base, i, 4, std.text.Char(48))
                     }
                     base.push(".png")
                     if sh.screenshot(base) { rendered += 1 } else {

@@ -12,6 +12,10 @@ pub enum Gesture {
     /// Models not loaded yet.
     Cold
     NoModels
+    ModelsHere
+    Download { d: yada.contracts.Download }
+    /// On a button of the setup page.
+    Click { a: yada.contracts.PermissionAction }
     /// Between two demo scenes: everything is granted, loaded, with a field.
     PutBack
     Key { k: ui.KeyIn, m: ui.Mods }
@@ -39,13 +43,13 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-appearance"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
 /// `--continuity`) and can be captured by name, but are not part of "all".
 pub fn proofs() -> Vec<str> {
-    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "settings-keyboard", "demo"]
+    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "settings-keyboard", "first-launch", "demo"]
 }
 
 /// The scenes of a comma-separated list, where "all" and "proofs" stand for their lists.
@@ -361,6 +365,14 @@ pub fn scene(name: str) -> Option<Scene> {
         key(mut v, 0.6, .Enter)
         a = 1.8
         duration = 2.2
+    } else if name == yada.first_launch.NAME {
+        return .Some(yada.first_launch.scene())
+    } else if name == "permissions-download" {
+        step(mut v, 0.0, .NoModels)
+        step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: false })
+        step(mut v, 0.1, .Download { d: yada.contracts.Download { done: 1.2, total: 3.1, minutes: 3 } })
+        a = 1.0
+        duration = 1.5
     } else if name == "permissions-models" {
         step(mut v, 0.0, .NoModels)
         step(mut v, 0.0, .Permissions { mic: .Granted, accessibility: true })
@@ -455,6 +467,18 @@ pub fn play(mut s: yada.session.Session, g: Gesture, r: yada.session.Setting, t:
         .NoField => { s.state.target = .None }
         .Cold => { s.models = .Loading }
         .NoModels => { s.installed = false }
+        .ModelsHere => s.set_installed(true, t)
+        .Download { d } => s.set_download(d, t)
+        .Click { a } => {
+            let z = r.permissions_zones
+            let b = match a {
+                .Mic => z.mic
+                .Accessibility => z.accessibility
+                .Settings => z.settings
+                .Close => z.close
+            }
+            s.mouse(.Pressed, b.x + b.l * 0.5, b.y + b.h * 0.5, 1, false, r, t)
+        }
         .PutBack => {
             s.mic = .Granted
             s.accessibility = true

@@ -83,12 +83,13 @@ priv fn paragraph(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.can
     }
 }
 
-/// A ring to fill: green and ticked once `ok`, amber when something is `broken`.
-priv fn tick(mut t: yada.canvas.Canvas, x: f32, y: f32, ok: f32, broken: bool, n: f32) needs { yada.canvas.Native } {
+/// A ring to fill: green and ticked once `ok`, amber when something is `broken` (0 to 1).
+priv fn tick(mut t: yada.canvas.Canvas, x: f32, y: f32, ok: f32, broken: f32, n: f32) needs { yada.canvas.Native } {
     let r = yada.canvas.Rect { x: x, y: y, l: 18.0, h: 18.0 }
     let clear = yada.canvas.hex(0x000000, 0.0)
-    let rim = if broken { yada.canvas.hex(0xB45F06).to(yada.canvas.hex(0xF0A94E), n) } else { yada.canvas.hex(0x20242A, 0.42).to(yada.canvas.hex(0xF4F6F8, 0.42), n) }
-    if ok < 1.0 { t.flat_rect(r, 9.0, clear, clear, if broken { 4.0 } else { 1.5 }, rim.with_alpha(rim.a * (1.0 - ok))) }
+    let (calm, alert) = ((1.0 - ok) * (1.0 - broken), (1.0 - ok) * broken)
+    if calm > 0.0 { t.flat_rect(r, 9.0, clear, clear, 1.5, yada.canvas.hex(0x20242A, 0.42 * calm).to(yada.canvas.hex(0xF4F6F8, 0.42 * calm), n)) }
+    if alert > 0.0 { t.flat_rect(r, 9.0, clear, clear, 4.0, yada.canvas.hex(0xB45F06, alert).to(yada.canvas.hex(0xF0A94E, alert), n)) }
     if ok <= 0.0 { return }
     let green = yada.canvas.hex(0x1F7A45, ok).to(yada.canvas.hex(0x6ED68F, ok), n)
     t.flat_rect(r, 9.0, green, green)
@@ -101,7 +102,7 @@ priv fn rule(mut t: yada.canvas.Canvas, c: yada.canvas.Rect, y: f32, n: f32) {
     t.flat_rect(yada.canvas.Rect { x: c.x + PAD, y: y, l: c.l - 2.0 * PAD, h: 1.0 }, 0.0, k, k)
 }
 
-priv fn row(mut t: yada.canvas.Canvas, c: yada.canvas.Rect, y: f32, called: str, says: Vec<yada.state.Message>, time: f64, width: f32, ok: f32, broken: bool, n: f32) needs { yada.canvas.Native } {
+priv fn row(mut t: yada.canvas.Canvas, c: yada.canvas.Rect, y: f32, called: str, says: Vec<yada.state.Message>, time: f64, width: f32, ok: f32, broken: f32, n: f32) needs { yada.canvas.Native } {
     tick(mut t, c.x + PAD, y + 10.0, ok, broken, n)
     let x = c.x + PAD + INDENT
     yada.themes.gallium.settings.engrave(mut t, called, x, y + 8.0, name(), 20.0, 1.0, 1.0, n)
@@ -136,11 +137,21 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     let models = yada.state.grant(p.models, p.models_at, e.t, 0.0, 0.36)
     let y = c.y + HEAD
     rule(mut t, c, y, n)
-    row(mut t, c, y, yada.drawing.PERM_MIC, p.mic_says, e.t, width - INDENT - 90.0, mic, p.mic is .Refused, n)
+    row(mut t, c, y, yada.drawing.PERM_MIC, p.mic_says, e.t, width - INDENT - 90.0, mic, if p.mic is .Refused { 1.0 } else { 0.0 }, n)
     rule(mut t, c, y + ROW, n)
-    row(mut t, c, y + ROW, yada.drawing.PERM_AX, p.accessibility_says, e.t, width - INDENT - 78.0, ax, false, n)
+    row(mut t, c, y + ROW, yada.drawing.PERM_AX, p.accessibility_says, e.t, width - INDENT - 78.0, ax, 0.0, n)
     rule(mut t, c, y + ROW + TALL, n)
-    row(mut t, c, y + ROW + TALL, yada.drawing.PERM_MODELS, p.models_say, e.t, width - INDENT, models, !p.models, n)
+    row(mut t, c, y + ROW + TALL, yada.drawing.PERM_MODELS, p.models_say, e.t, width - INDENT, models, if p.download.is_some() { 1.0 - yada.curves.gentle(0.0, FADE, (e.t - p.download_at).to_f32()) } else if p.models { 0.0 } else { 1.0 }, n)
+    if p.download.is_some() {
+        // The gauge fills under the line, then gives way to the tick.
+        let o = yada.curves.gentle(0.0, FADE, (e.t - p.download_at).to_f32()) * (1.0 - models)
+        let (gx, gy) = (x + INDENT, y + ROW + TALL)
+        let r = yada.canvas.Rect { x: gx, y: gy + 45.0, l: width - INDENT, h: 4.0 }
+        let groove = yada.canvas.hex(0x000000, 0.14 * o).to(yada.canvas.hex(0x000000, 0.34 * o), n)
+        t.flat_rect(r, 2.0, groove, groove)
+        let full = yada.canvas.hex(0x20242A, 0.85 * o).to(yada.canvas.hex(0xE8EBEF, 0.9 * o), n)
+        t.flat_rect(yada.canvas.Rect { l: std.f32.max(r.l * yada.curves.sat(p.gauge.x), 4.0), ..r }, 2.0, full, full)
+    }
 
     // The field: a shallow recess.
     let well = yada.canvas.hex(0x000000, 0.085).to(yada.canvas.hex(0x000000, 0.26), n)

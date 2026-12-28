@@ -77,7 +77,7 @@ pub fn main() -> u8 {
                 scenes: yada.scenes.choose(state)
                 nights: if dark is .Some(n) { [n] } else { [false, true] }
                 a: if args.contains("--at") { .Some(real(value(args, "--at"), 0.0)) } else { .None }
-                images: std.f64.max(real(value(args, "--frames"), 1.0), 1.0).to_u64()
+                images: std.f64.max(real(value(args, "--frames"), 1.0), 0.0).to_u64()
                 interval: real(value(args, "--interval"), 0.05)
                 output: value(args, "--output") ?? "captures"
                 backdrop: !args.contains("--transparent")

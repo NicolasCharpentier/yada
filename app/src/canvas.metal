@@ -154,6 +154,22 @@ CANVAS(canvas_interface) {
 // Missing or broken shader: magenta checkerboard, so that it gets noticed.
 CANVAS(canvas_error) { float k = fmod(floor(in.pos.x / 8) + floor(in.pos.y / 8), 2.0); return color(float3(1, 0, k), 0.8); }
 
+// Make-believe mouse pointer, for the films. The tip is at (4, 3) in a 22 x 30 box.
+CANVAS(canvas_pointer) {
+    const float2 v[7] = {float2(4, 3), float2(4, 21), float2(8.2, 17.2), float2(11, 23.5), float2(13.9, 22.2), float2(11.1, 16.1), float2(16.7, 16.1)};
+    float2 m = in.uv * float2(22, 30);
+    float d = dot(m - v[0], m - v[0]), s = 1.0;
+    for (int i = 0, j = 6; i < 7; j = i, i++) {
+        float2 e = v[j] - v[i], w = m - v[i], b = w - e * saturate(dot(w, e) / dot(e, e));
+        d = min(d, dot(b, b));
+        bool3 c = bool3(m.y >= v[i].y, m.y < v[j].y, e.x * w.y > e.y * w.x);
+        if (all(c) || !any(c)) s = -s;
+    }
+    d = s * sqrt(d);
+    float shadow = 0.35 * saturate(1.0 - d / 5.0);
+    return on(color(mix(float3(1.0), float3(0.06), edge(d + 0.6, g)), edge(d - 1.1, g)), color(float3(0.0), shadow)) * p[0];
+}
+
 // Backdrop of the captures: a fake desktop, with a text field under the flight's target.
 CANVAS(canvas_backdrop) {
     float2 P = in.pos;

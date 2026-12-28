@@ -14,6 +14,11 @@ pub struct Permissions {
     pub accessibility: bool = false
     /// Both model files are on this Mac.
     pub models: bool = true
+    /// Under way since `download_at`.
+    pub download: Option<yada.contracts.Download> = .None
+    pub download_at: f64 = 0.0
+    /// Its share, continuous.
+    pub gauge: yada.curves.Spring = yada.curves.Spring {}
     /// Keyboard choice, among `Permissions.actions`.
     pub choice: yada.contracts.PermissionAction = .Mic
     /// The same, continuous, in ranks of `PermissionAction`.
@@ -823,6 +828,8 @@ priv fn State.border(mut e: State, t: f64, layout: yada.contracts.Layout) needs 
 priv fn Permissions.advance(mut p: Permissions, t: f64) {
     p.place.advance(t, 0.3, 0.9)
     p.place.target = rank(p.choice)
+    p.gauge.advance(t, 0.6, 1.0)
+    p.gauge.target = if p.models { 1.0 } else if p.download is .Some(d) { yada.curves.sat(d.done / std.f32.max(d.total, 0.001)) } else { 0.0 }
     p.aside.advance(t, 0.5, 1.0)
     p.aside.target = if p.waiting.is_some() { 1.0 } else { 0.0 }
     p.titles.retain { m => t - (m.end ?? t) < 1.0 }
@@ -840,7 +847,7 @@ priv fn fresh(v: Vec<Message>, t: f64) -> bool {
 }
 
 priv fn Permissions.animated(p: Permissions, t: f64) -> bool {
-    if t - p.opened_at < 0.5 || p.closed_at.is_some() || p.place.animated() || p.aside.animated() { return true }
+    if t - p.opened_at < 0.5 || p.closed_at.is_some() || p.place.animated() || p.aside.animated() || p.gauge.animated() { return true }
     for a in [p.mic_at, p.accessibility_at, p.models_at] { if a is .Some(d) { if t - d < 0.6 { return true } } }
     fresh(p.titles, t) || fresh(p.subtitles, t) || fresh(p.hints, t) || fresh(p.mic_says, t) || fresh(p.accessibility_says, t) || fresh(p.models_say, t) || fresh(p.typed, t)
 }

@@ -267,6 +267,11 @@ pub enum Appearance { System, Light, Dark }
 @derive(Copy, Eq, Show)
 pub enum PermissionAction { Mic, Accessibility, Settings, Close }
 
+/// The models on their way to this Mac, in GB. `minutes`: about how long it still takes. `checking`: all is
+/// here, the files are being verified.
+@derive(Copy, Eq, Show)
+pub struct Download { pub done: f32, pub total: f32, pub minutes: u32 = 0, pub checking: bool = false }
+
 @derive(Copy, Eq, Show)
 pub struct PermissionsZones {
     pub card: yada.canvas.Rect = yada.canvas.Rect {}

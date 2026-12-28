@@ -109,4 +109,12 @@ pub const PERM_SETTINGS: str = "Open settings"
 pub fn mic_help(p: yada.state.Permissions) -> str { if p.waiting == .Some(.Mic) { "Turn on Yada in the list that just opened." } else if p.mic is .Refused { "Turned off in System Settings." } else { PERM_MIC_HELP.clone() } }
 pub fn mic_button(p: yada.state.Permissions) -> str { if p.mic is .Refused { "Open System Settings" } else { "Allow" } }
 pub fn accessibility_help(p: yada.state.Permissions) -> str { if p.waiting == .Some(.Accessibility) { "Turn on Yada in the list that just opened. This page moves on by itself." } else { PERM_AX_HELP.clone() } }
-pub fn models_help(p: yada.state.Permissions) -> str { if p.models { "Ready, on this Mac." } else { "Not on this Mac yet. The README says how to get them." } }
+/// "1.2 of 3.1 GB, about 2 min left".
+priv fn progress(d: yada.contracts.Download) -> str { if d.checking { "Checking the files…" } else { "${tenth(d.done)} of ${tenth(d.total)} GB, about ${std.num.max(d.minutes, 1)} min left" } }
+
+priv fn tenth(x: f32) -> str {
+    let n = std.f32.round(x * 10.0).to_u64()
+    "${n / 10}.${n % 10}"
+}
+
+pub fn models_help(p: yada.state.Permissions) -> str { if p.models { "Ready, on this Mac." } else if p.download is .Some(d) { progress(d) } else { "Not on this Mac yet. The README says how to get them." } }

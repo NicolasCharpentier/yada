@@ -47,6 +47,7 @@ All these commands start from `app/`, with Blood in the `PATH`.
 | Showcase as one image, no window | `./build/yada --showcase --output showcase.png` |
 | Contact sheet | `COLS=4 WIDTH=420 python3 scripts/contact-sheet.py sheet.png captures/*.png` |
 | Checks in a real window | `./build/yada --checks` |
+| **Film the first launch**, light and dark, macOS and the download simulated | `scripts/film.sh` (→ `build/films/`; needs ffmpeg) |
 | Smoothness, without a window | `scripts/smoothness.sh` |
 | Smoothness on screen | `scripts/smoothness.sh --screen` |
 | Transcribe a WAV | `./build/yada --transcribe tests/audio/two-sentences-stop.wav` |
