@@ -60,7 +60,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         p.say("global shortcut → dictation (${e.phase}, ${e.words.len()} words from the engine thread, level ${e.level})", e.phase is .Dictation && !e.words.is_empty())
         p.say("cadence: $ips frames/s", ips >= 50)
         p.say("still without keyboard during dictation", yada.bridge.Panel.has_keyboard(host) == 0)
-        p.say("theme choice in the menu, without the example", yada.system.Native.menu_click("theme:gallium") != 0 && yada.system.Native.menu_click("theme:base") == 0)
+        p.say("no theme choice in the menu", yada.system.Native.menu_click("theme:gallium") == 0)
         yada.bridge.Panel.shortcut_simulate()
         p.a = t + 1.2
     } else if p.stage == 3 {

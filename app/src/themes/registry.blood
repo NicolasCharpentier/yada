@@ -9,7 +9,7 @@ pub enum Theme { Base, Gallium, Reflet }
 /// Theme used when there is no option and no saved choice.
 pub const FALLBACK: Theme = .Gallium
 
-/// The ones offered in the menu and remembered. With a single one, the menu section disappears.
+/// The finished ones: in the showcase, and accepted as the saved choice.
 /// The others can still be launched with `--theme`.
 pub fn selectable() -> Vec<Theme> { [Theme.Gallium, Theme.Reflet] }
 

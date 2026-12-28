@@ -144,9 +144,6 @@ pub struct MenuState {
     pub mic: Permission = .NotRequested
     pub accessibility: bool = false
     pub error: str = ""
-    /// (id, name) of each theme, and the id of the active theme.
-    pub themes: Vec<(str, str)> = []
-    pub theme: str = ""
 }
 
 /// What the system announces to the UI loop.
@@ -158,7 +155,6 @@ pub enum SystemEvt {
     MicResponds { p: Permission }
     /// End of a paste requested by `System.paste`. Empty `error`: success.
     Pasted { error: str }
-    ChooseTheme { id: str }
     CopyRecent { i: u64 }
     ShowPermissions
     ShowSettings

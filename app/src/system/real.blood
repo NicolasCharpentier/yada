@@ -130,7 +130,6 @@ priv fn from_menu(text: str) -> Option<yada.contracts.SystemEvt> {
     if text == "settings" { return .Some(.ShowSettings) }
     if text == "accessibility" { return .Some(.RequestAccessibility) }
     if text == "quit" { return .Some(.Quit) }
-    if text.starts_with("theme:") { return .Some(.ChooseTheme { id: text[6..text.len()].clone() }) }
     if text.starts_with("recent:") { return .Some(.CopyRecent { i: std.num.parse_u64(text[7..text.len()]) catch { Malformed { .. } | std.Overflow { .. } => 0 } }) }
     .None
 }

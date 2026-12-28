@@ -44,8 +44,6 @@ pub struct Options {
     pub trial_after: f64 = 1.0
     /// Recompile modified shaders.
     pub reload: bool
-    /// Where to remember the chosen theme; empty: nowhere.
-    pub settings: str
     /// Outlet port (`yada.outlet`), 0: closed; and where to store its address and token.
     pub outlet: u32 = 0
     pub outlet_file: str = ""
@@ -229,8 +227,6 @@ priv fn keep(mut v: LiveOne) needs { yada.bridge.Thread, std.sys.Fs } {
 }
 
 priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
-    let themes: Vec<(str, str)> = []
-    for th in yada.themes.selectable() { themes.push((th.id(), th.name())) }
     yada.contracts.MenuState {
         phase: v.session.state.phase
         shortcut: v.session.shortcut.clone()
@@ -239,8 +235,6 @@ priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
         mic: v.session.mic
         accessibility: v.session.accessibility
         error: v.session.error.clone()
-        themes: move themes
-        theme: v.theme.id()
     }
 }
 
@@ -378,15 +372,6 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 .Pasted { error } => if !error.is_empty() {
                     yada.bridge.log("paste: $error")
                     v.session.error = error.clone()
-                }
-                .ChooseTheme { id } => if yada.themes.from_id(id) is .Some(th) {
-                    v.theme = th
-                    let e = v.screen
-                    prepare(th, host, e, mut canvas)
-                    yada.bridge.log("theme: $id")
-                    if !o.settings.is_empty() {
-                        std.sys.write_text(o.settings, id) catch { std.sys.IoError { .. } => yada.bridge.log("settings: write failed") }
-                    }
                 }
                 .CopyRecent { i } => if yada.contracts.System.last(i) is .Some(s) { let _ = yada.contracts.System.copy(s) }
                 .ShowPermissions => v.session.show_permissions(t)

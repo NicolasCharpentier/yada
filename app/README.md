@@ -112,7 +112,7 @@ waits in silence:
 | `src/engine/` | mic, preview, segments, speculation, end words, numbers; `native/{engine.c,mic.m}` |
 | `src/outlet/` | the dictation offered to other apps; `native/outlet.m` |
 | `src/system/` | menu, permissions, caret, paste, history; `native/{menu,permissions,insertion,caret}.m` |
-| `src/themes/` | one folder per theme: `gallium` and `reflet` (Gallium with a recording light and a laser shot), both offered in the menu, and `base`, the minimal example |
+| `src/themes/` | one folder per theme: `gallium` and `reflet` (Gallium with a recording light and a laser shot), both in the showcase, and `base`, the minimal example |
 | `src/canvas.*`, `native/canvas.m` | the drawing engine |
 
 Each dictation has a number: a late reply from the engine to a cancelled dictation is ignored.
@@ -163,7 +163,7 @@ pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets
 ```
 
 Copy `src/themes/base/` (200 lines and one shader) to `src/themes/<id>/`, then add one line per function in
-`registry.blood`. `--theme`, the captures and the tests see it by themselves; the menu and the showcase do if
+`registry.blood`. `--theme`, the captures and the tests see it by themselves; the showcase does if
 it is in `selectable()`. To have its animations checked for jumps, add what matters in its shaders to
 `magnitudes()` in `src/core/continuity.blood`. `src/core/drawing.blood` provides the dictation and the
 editing field ready to use; nothing forces you to.

@@ -153,7 +153,7 @@ test "caption: local time and start of the text" {
 }
 
 priv fn state(phase: yada.contracts.Phase) -> yada.contracts.MenuState {
-    yada.contracts.MenuState { phase: phase, shortcut: "⇧⌘D", models: .Ready, mic: .Granted, accessibility: true, themes: [("cobalt", "Cobalt"), ("onyx", "Onyx")], theme: "onyx" }
+    yada.contracts.MenuState { phase: phase, shortcut: "⇧⌘D", models: .Ready, mic: .Granted, accessibility: true }
 }
 
 test "menu: first line, cancelling and icon by phase" {
@@ -176,18 +176,14 @@ test "menu: first line, cancelling and icon by phase" {
     assert editing.contains("cancel")
 }
 
-test "menu: last dictations, checked theme, permissions and error" {
+test "menu: last dictations, permissions and error" {
     let m = state(.Idle)
     assert !compose_menu(m, []).contains("Dernières dictées")
     let full = compose_menu(m, ["10:00 · un", "09:00 · deux"])
     assert full.contains("info\tg\tDernières dictées\nrecent:0\t\t10:00 · un\nrecent:1\t\t09:00 · deux\n-")
-    assert full.contains("theme:cobalt\t\tCobalt\ntheme:onyx\tc\tOnyx")
     assert full.contains("info\tg\tAccessibilité : autorisée")
-    // A single theme: nothing to choose, the section disappears.
-    m.themes = [("gallium", "Gallium")]
-    let only = compose_menu(m, [])
-    assert !only.contains("Thème") && !only.contains("theme:")
-    assert !only.contains("-\n-")
+    // The theme is a setting, not a menu.
+    assert !full.contains("Thème") && !full.contains("-\n-")
     m.accessibility = false
     m.mic = .Refused
     m.models = .Error
@@ -208,7 +204,6 @@ test "menu: every identifier leads to its command" {
     assert from_menu("accessibility") == .Some(.RequestAccessibility)
     assert from_menu("settings") == .Some(.ShowSettings)
     assert from_menu("quit") == .Some(.Quit)
-    assert from_menu("theme:gallium") == .Some(.ChooseTheme { id: "gallium" })
     assert from_menu("recent:3") == .Some(.CopyRecent { i: 3 })
     assert from_menu("other") is .None
 }

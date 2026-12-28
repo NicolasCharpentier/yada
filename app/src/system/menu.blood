@@ -21,12 +21,6 @@ pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
         for i in 0..recents.len() { o.push("recent:$i\t\t${recents[i]}") }
         o.push("-")
     }
-    if m.themes.len() > 1 {
-        o.push("themes\t>\tThème")
-        for (id, name) in m.themes { o.push("theme:$id\t${if id == m.theme { "c" } else { "" }}\t$name") }
-        o.push("end\t<\t")
-        o.push("-")
-    }
     match m.models {
         .Unloaded => o.push("info\tg\tModèles : déchargés (à la demande)")
         .Loading => o.push("info\tg\tModèles : chargement…")
