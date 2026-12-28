@@ -1,7 +1,6 @@
 #!/usr/bin/env node
 // End-to-end trial of the outlet: real app, real models, a WAV file in place of the microphone.
 // Nothing is listened to or pasted.   node scripts/outlet-trial.mjs [WAV]   (after `blood build -o build/yada`)
-// Message types and fields are French: they are the protocol (see OUTLET.md).
 import { spawn } from "node:child_process";
 import { mkdtempSync, readFileSync, statSync, existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -25,7 +24,7 @@ const yada = spawn(join(app, "build/yada"), ["--wav", wav, "--outlet", `${PORT}`
 let log = "";
 yada.stderr.on("data", (d) => (log += d));
 process.on("exit", () => { yada.kill(); rmSync(folder, { recursive: true, force: true }); });
-const audio = join(folder, "audio-prise");
+const audio = join(folder, "outlet-audio");
 const files = () => existsSync(audio) ? readdirSync(audio).filter(n => n.endsWith(".wav")) : [];
 setTimeout(() => { console.error(log, "\nover a minute: giving up"); process.exit(1); }, 60000).unref();
 const sleep = (ms) => new Promise((f) => setTimeout(f, ms));
@@ -36,21 +35,21 @@ async function waitFor(what, ms, name) {
 }
 
 await waitFor(() => log.includes("outlet: open"), 30000, "opening");
-const file = join(folder, "yada-prise.json");
-const { url, jeton } = JSON.parse(readFileSync(file, "utf8"));
+const file = join(folder, "yada-outlet.json");
+const { url, token } = JSON.parse(readFileSync(file, "utf8"));
 assert.equal(statSync(file).mode & 0o777, 0o600);
 
 // The fields of each message and their exact type (OUTLET.md): a strict client refuses 1 for true.
 const boolean = (v) => typeof v === "boolean", string = (v) => typeof v === "string";
 const CONTRACT = {
-  ecoute: { pret: boolean },
-  niveau: { v: (v) => typeof v === "number" && v >= 0 && v <= 1 },
-  parole: {},
-  texte: { stable: string, provisoire: string },
-  finalisation: {},
-  final: { texte: string, duree_s: (v) => typeof v === "number" && v >= 0 },
-  annule: {},
-  erreur: { code: (v) => ["jeton", "occupe", "demande", "moteur"].includes(v), message: string, fin: boolean },
+  listening: { ready: boolean },
+  level: { v: (v) => typeof v === "number" && v >= 0 && v <= 1 },
+  speech: {},
+  text: { stable: string, tentative: string },
+  finalizing: {},
+  final: { text: string, duration_s: (v) => typeof v === "number" && v >= 0 },
+  cancelled: {},
+  error: { code: (v) => ["token", "busy", "request", "engine"].includes(v), message: string, end: boolean },
 };
 const seenTypes = new Set();
 function check(raw) {
@@ -68,25 +67,25 @@ async function client() {
   ws.onmessage = ({ data }) => c.received.push({ t: performance.now(), ...check(data) });
   ws.onclose = () => (c.closed = true);
   await new Promise((f, r) => { ws.onopen = f; ws.onerror = r; });
-  c.failed = async (code, end) => { const e = await c.one("erreur"); assert.deepEqual([e.code, e.fin], [code, end]); };
+  c.failed = async (code, end) => { const e = await c.one("error"); assert.deepEqual([e.code, e.end], [code, end]); };
   c.one = (type, ms = 25000) => waitFor(() => c.received.find((m) => m.type === type), ms, type);
   return c;
 }
 async function dictate(c, options = {}) {
   c.received = [];
   const t = performance.now();
-  c.say({ type: "demarrer", jeton, ...options });
+  c.say({ type: "start", token, ...options });
   const final = await c.one("final");
   const a = (type) => Math.round(c.received.find((m) => m.type === type)?.t - t);
-  const frozen = c.received.findLast((m) => m.type === "finalisation").t;
-  const texts = c.received.filter((m) => m.type === "texte");
-  console.log(`  listening ${a("ecoute")} ms · voice ${a("parole")} ms · text ${a("texte")} ms · ${texts.length} texts · final ${Math.round(final.t - frozen)} ms after the end\n  "${final.texte}"`);
+  const frozen = c.received.findLast((m) => m.type === "finalizing").t;
+  const texts = c.received.filter((m) => m.type === "text");
+  console.log(`  listening ${a("listening")} ms · voice ${a("speech")} ms · text ${a("text")} ms · ${texts.length} texts · final ${Math.round(final.t - frozen)} ms after the end\n  "${final.text}"`);
   return { texts, final };
 }
 
 const intruder = await client();
-intruder.say({ type: "demarrer", jeton: "faux" });
-await intruder.failed("jeton", true);
+intruder.say({ type: "start", token: "wrong" });
+await intruder.failed("token", true);
 await waitFor(() => intruder.closed, 2000, "closing the intruder");
 console.log("OK token");
 
@@ -94,39 +93,39 @@ const c = await client();
 for (const name of ["cold", "warm"]) {
   console.log(name);
   const { texts, final } = await dictate(c);
-  assert(final.texte.length > 10);
+  assert(final.text.length > 10);
   assert(texts.length > 3);
-  assert(texts.some((m) => m.provisoire));
+  assert(texts.some((m) => m.tentative));
 }
 assert.deepEqual(files(), []);
 console.log("OK dictations ended by silence, no recording by default");
 
 c.received = [];
-c.say({ type: "demarrer", enregistrer: true });
-await c.one("ecoute");
+c.say({ type: "start", record: true });
+await c.one("listening");
 const d = await client();
-d.say({ type: "demarrer", jeton });
-await d.failed("occupe", true);
-c.say({ type: "demarrer" });
-await c.failed("occupe", false);
+d.say({ type: "start", token });
+await d.failed("busy", true);
+c.say({ type: "start" });
+await c.failed("busy", false);
 console.log("OK busy");
-c.say({ type: "annuler" });
-await c.one("annule", 2000);
+c.say({ type: "cancel" });
+await c.one("cancelled", 2000);
 const n = c.received.length;
 await sleep(500);
 assert.equal(c.received.length, n);
 console.log("OK cancellation");
 
 d.received = [];
-d.say({ type: "demarrer", enregistrer: true });
-await d.one("texte");
+d.say({ type: "start", record: true });
+await d.one("text");
 d.ws.close();
 await sleep(300);
 c.received = [];
 assert.deepEqual(files(), []);
-c.say({ type: "demarrer", enregistrer: true, fin_silence_ms: 0, attente_ms: 0 });
-await c.one("texte");
-c.say({ type: "arreter" });
+c.say({ type: "start", record: true, end_silence_ms: 0, wait_ms: 0 });
+await c.one("text");
+c.say({ type: "stop" });
 await c.one("final", 5000);
 console.log("OK a client leaves, then a requested stop");
 const name = await waitFor(() => files()[0], 2000, "WAV");
@@ -148,26 +147,26 @@ assert(copy.subarray(44).equals(original.subarray(offset + 8, offset + 8 + copy.
 console.log("OK WAV private and identical to the signal sent");
 
 c.received = [];
-c.say({ type: "demarrer", enregistrer: 1 });
-await c.failed("demande", true);
+c.say({ type: "start", record: 1 });
+await c.failed("request", true);
 
 c.received = [];
-c.say({ type: "demarrer", fin_silence_ms: "x" });
-await c.failed("demande", true);
+c.say({ type: "start", end_silence_ms: "x" });
+await c.failed("request", true);
 c.ws.send("anything");
-await waitFor(() => c.received.filter((m) => m.type === "erreur").length === 2, 2000, "unknown message");
-assert.equal(c.received.at(-1).fin, false);
+await waitFor(() => c.received.filter((m) => m.type === "error").length === 2, 2000, "unknown message");
+assert.equal(c.received.at(-1).end, false);
 console.log("OK invalid messages");
 
 c.received = [];
-c.say({ type: "demarrer", simuler: 3 });
-await c.failed("demande", true);
+c.say({ type: "start", simulate: 3 });
+await c.failed("request", true);
 c.received = [];
-c.say({ type: "demarrer", simuler_erreur: "fire" });
-await c.failed("demande", true);
-for (const code of ["occupe", "moteur"]) {
+c.say({ type: "start", simulate_error: "fire" });
+await c.failed("request", true);
+for (const code of ["busy", "engine"]) {
   c.received = [];
-  c.say({ type: "demarrer", simuler_erreur: code });
+  c.say({ type: "start", simulate_error: code });
   await c.failed(code, true);
 }
 console.log("OK refused or failing simulations");
@@ -175,33 +174,33 @@ console.log("OK refused or failing simulations");
 // A real dictation holds the engine: the simulation does not need it and does not disturb it.
 const PHRASE = "Mets le dernier épisode de Fargo, puis baisse un peu le son. 🎬";
 c.received = [];
-c.say({ type: "demarrer" });
+c.say({ type: "start" });
 const e = await client();
-e.say({ type: "demarrer", jeton, simuler: PHRASE, enregistrer: true });
+e.say({ type: "start", token, simulate: PHRASE, record: true });
 const played = await e.one("final");
-assert.equal(played.texte, PHRASE);
-const kinds = e.received.map((m) => m.type).filter((g, i, all) => g !== "niveau" && all.indexOf(g) === i);
-assert.deepEqual(kinds, ["ecoute", "parole", "texte", "finalisation", "final"]);
-assert.equal(e.received[0].pret, true);
-const seen = e.received.filter((m) => m.type === "texte");
-assert(seen.some((m) => m.stable && m.provisoire.startsWith(" ")));
-const levels = e.received.filter((m) => m.type === "niveau").length;
+assert.equal(played.text, PHRASE);
+const kinds = e.received.map((m) => m.type).filter((g, i, all) => g !== "level" && all.indexOf(g) === i);
+assert.deepEqual(kinds, ["listening", "speech", "text", "finalizing", "final"]);
+assert.equal(e.received[0].ready, true);
+const seen = e.received.filter((m) => m.type === "text");
+assert(seen.some((m) => m.stable && m.tentative.startsWith(" ")));
+const levels = e.received.filter((m) => m.type === "level").length;
 console.log(`OK simulation during a real dictation: ${seen.length} texts, ${levels} levels, ${Math.round(played.t - e.received[0].t)} ms`);
-assert((await c.one("final")).texte.length > 10);
+assert((await c.one("final")).text.length > 10);
 
 e.received = [];
-e.say({ type: "demarrer", simuler: PHRASE });
-await waitFor(() => e.received.filter((m) => m.type === "texte").length >= 3, 5000, "three words");
-e.say({ type: "arreter" });
-assert(PHRASE.startsWith((await e.one("final", 2000)).texte));
+e.say({ type: "start", simulate: PHRASE });
+await waitFor(() => e.received.filter((m) => m.type === "text").length >= 3, 5000, "three words");
+e.say({ type: "stop" });
+assert(PHRASE.startsWith((await e.one("final", 2000)).text));
 e.received = [];
-e.say({ type: "demarrer", simuler: "", attente_ms: 500 });
-assert.equal((await e.one("final", 3000)).texte, "");
+e.say({ type: "start", simulate: "", wait_ms: 500 });
+assert.equal((await e.one("final", 3000)).text, "");
 e.received = [];
-e.say({ type: "demarrer", simuler: PHRASE });
-await e.one("texte");
-e.say({ type: "annuler" });
-await e.one("annule", 2000);
+e.say({ type: "start", simulate: PHRASE });
+await e.one("text");
+e.say({ type: "cancel" });
+await e.one("cancelled", 2000);
 const before = e.received.length;
 await sleep(500);
 assert.equal(e.received.length, before);
@@ -210,14 +209,14 @@ assert.deepEqual([...seenTypes].sort(), Object.keys(CONTRACT).sort());
 console.log("OK contract: fields and types of every message");
 assert.deepEqual(files(), [name]);
 // 29 older recordings and another file: only the oldest of the 30 WAV files must go.
-for (let i = 0; i < 29; i++) writeFileSync(join(audio, "Prise-2020-01-01 10.00.00." + String(i).padStart(3, "0") + ".wav"), "");
+for (let i = 0; i < 29; i++) writeFileSync(join(audio, "Outlet-2020-01-01 10.00.00." + String(i).padStart(3, "0") + ".wav"), "");
 writeFileSync(join(audio, "keepsake.wav"), "");
 c.received = [];
-c.say({ type: "demarrer", enregistrer: true });
-await c.one("ecoute");
-c.say({ type: "arreter" });
+c.say({ type: "start", record: true });
+await c.one("listening");
+c.say({ type: "stop" });
 await c.one("final");
-await waitFor(() => !files().includes("Prise-2020-01-01 10.00.00.000.wav"), 2000, "rotation");
+await waitFor(() => !files().includes("Outlet-2020-01-01 10.00.00.000.wav"), 2000, "rotation");
 assert.equal(files().length, 31);
 assert(files().includes("keepsake.wav") && files().includes(name));
 console.log("OK last 30 recordings, immediate stop included, other file kept");

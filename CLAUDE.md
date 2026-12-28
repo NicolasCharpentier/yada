@@ -14,9 +14,9 @@ From `app/`, with `export PATH="$HOME/.blood/bin:$PATH"`:
 
 ## Rules
 - Code, comments, logs and docs are in English. The interface is in French.
-- These French names are formats other programs or existing files rely on. Never rename them: the outlet
-  protocol (`demarrer`, `jeton`...), `historique.jsonl` and `dernieres-dictees.json` with their keys,
-  `prise.json`, `audio-prise/`, `Caches/yada/modeles`.
+- The outlet protocol (`app/OUTLET.md`) has clients in other repositories: a change breaks them.
+- These French names are formats that existing files rely on. Never rename them: `historique.jsonl` and
+  `dernieres-dictees.json` with their keys, `Caches/yada/modeles`.
 - A theme is a pure function of `State`: same state, same frame. No hidden memory.
 - `Session` is pure too: behaviors are tested without a window.
 - The settings interface is driven by keyboard, never by mouse.

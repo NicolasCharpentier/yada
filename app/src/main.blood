@@ -140,8 +140,8 @@ pub fn main() -> u8 {
             reload: args.contains("--reload")
             settings: move settings
             outlet: real(value(args, "--outlet"), if fake { 0.0 } else { 9232.0 }).to_u32()
-            // A trial leaves the real app's token alone. `prise.json` (outlet) is an on-disk name, kept in French.
-            outlet_file: if fake { "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/yada-prise.json" } else { "$data/prise.json" }
+            // A trial leaves the real app's token alone.
+            outlet_file: if fake { "${std.sys.Env.var("TMPDIR") ?? "/tmp"}/yada-outlet.json" } else { "$data/outlet.json" }
         }
         if !options.trial.is_empty() { yada.system.Native.headless() }
         if !wav.is_empty() {

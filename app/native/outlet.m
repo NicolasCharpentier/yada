@@ -1,6 +1,6 @@
 // The outlet's WebSocket server (OUTLET.md), on 127.0.0.1 only. It translates JSON <-> requests and
 // messages; all the rules are in src/outlet/outlet.blood.
-// The protocol is in French (types, fields, codes, messages): other apps depend on it.
+// Only the human-readable `message` of errors is in French, like the interface.
 #import <AppKit/AppKit.h>
 #import <Network/Network.h>
 #include "bridge.h"
@@ -76,7 +76,7 @@ static void send_message(YadaClient *c, NSDictionary *m, BOOL then_close) {
         if (then_close) nw_connection_cancel(c.link);
     });
 }
-static NSDictionary *error(NSString *code, NSString *message, BOOL end) { return @{@"type": @"erreur", @"code": code, @"message": message, @"fin": @(end)}; }
+static NSDictionary *error(NSString *code, NSString *message, BOOL end) { return @{@"type": @"error", @"code": code, @"message": message, @"end": @(end)}; }
 
 // A duration from the message, bounded; absent: `fallback`. -1: unreadable.
 static int64_t duration(NSDictionary *m, NSString *name, int64_t fallback) {
@@ -91,24 +91,24 @@ static void read_message(YadaClient *c, NSData *raw) {
     NSDictionary *m = [NSJSONSerialization JSONObjectWithData:raw options:0 error:nil];
     if (![m isKindOfClass:NSDictionary.class]) m = @{};
     if (!c.admitted) {
-        c.admitted = [m[@"jeton"] isKindOfClass:NSString.class] && [m[@"jeton"] isEqualToString:gToken];
-        if (!c.admitted) { send_message(c, error(@"jeton", @"Jeton absent ou faux", YES), YES); return; }
+        c.admitted = [m[@"token"] isKindOfClass:NSString.class] && [m[@"token"] isEqualToString:gToken];
+        if (!c.admitted) { send_message(c, error(@"token", @"Jeton absent ou faux", YES), YES); return; }
     }
     NSString *type = [m[@"type"] isKindOfClass:NSString.class] ? m[@"type"] : @"";
-    if ([type isEqualToString:@"demarrer"]) {
-        int64_t s = duration(m, @"fin_silence_ms", SILENCE_MS), a = duration(m, @"attente_ms", WAIT_MS);
-        if (s < 0 || a < 0) send_message(c, error(@"demande", @"Durée invalide", YES), NO);
-        else if (m[@"enregistrer"] && m[@"enregistrer"] != @YES && m[@"enregistrer"] != @NO)
-            send_message(c, error(@"demande", @"enregistrer doit être un booléen", YES), NO);
-        else if (m[@"simuler"] || m[@"simuler_erreur"]) {
-            NSString *text = m[@"simuler"] ?: @"", *fault = m[@"simuler_erreur"] ?: @"";
-            int64_t p = [@[@"", @"occupe", @"moteur"] indexOfObject:fault];
-            if (![text isKindOfClass:NSString.class] || p == NSNotFound) send_message(c, error(@"demande", @"Simulation invalide", YES), NO);
+    if ([type isEqualToString:@"start"]) {
+        int64_t s = duration(m, @"end_silence_ms", SILENCE_MS), a = duration(m, @"wait_ms", WAIT_MS);
+        if (s < 0 || a < 0) send_message(c, error(@"request", @"Durée invalide", YES), NO);
+        else if (m[@"record"] && m[@"record"] != @YES && m[@"record"] != @NO)
+            send_message(c, error(@"request", @"record doit être un booléen", YES), NO);
+        else if (m[@"simulate"] || m[@"simulate_error"]) {
+            NSString *text = m[@"simulate"] ?: @"", *fault = m[@"simulate_error"] ?: @"";
+            int64_t p = [@[@"", @"busy", @"engine"] indexOfObject:fault];
+            if (![text isKindOfClass:NSString.class] || p == NSNotFound) send_message(c, error(@"request", @"Simulation invalide", YES), NO);
             else request(5, c.id, s, a, p, text);
-        } else request(m[@"enregistrer"] == @YES ? 6 : 1, c.id, s, a, 0, nil);
-    } else if ([type isEqualToString:@"arreter"]) request(2, c.id, 0, 0, 0, nil);
-    else if ([type isEqualToString:@"annuler"]) request(3, c.id, 0, 0, 0, nil);
-    else send_message(c, error(@"demande", @"Message inconnu", NO), NO);
+        } else request(m[@"record"] == @YES ? 6 : 1, c.id, s, a, 0, nil);
+    } else if ([type isEqualToString:@"stop"]) request(2, c.id, 0, 0, 0, nil);
+    else if ([type isEqualToString:@"cancel"]) request(3, c.id, 0, 0, 0, nil);
+    else send_message(c, error(@"request", @"Message inconnu", NO), NO);
 }
 static void receive(YadaClient *c) {
     nw_connection_receive_message(c.link, ^(dispatch_data_t d, nw_content_context_t x, bool complete, nw_error_t e) {
@@ -135,11 +135,10 @@ static void welcome_in(nw_connection_t link) {
 }
 
 // The token survives restarts: other programs can keep it in their configuration.
-// The French key "jeton" is the on-disk format.
 static NSString *token(NSString *file) {
     NSData *d = [NSData dataWithContentsOfFile:file];
     NSDictionary *m = d ? [NSJSONSerialization JSONObjectWithData:d options:0 error:nil] : nil;
-    if ([m isKindOfClass:NSDictionary.class] && [m[@"jeton"] isKindOfClass:NSString.class] && [m[@"jeton"] length] >= 32) return m[@"jeton"];
+    if ([m isKindOfClass:NSDictionary.class] && [m[@"token"] isKindOfClass:NSString.class] && [m[@"token"] length] >= 32) return m[@"token"];
     uint8_t o[24];
     arc4random_buf(o, sizeof o);
     NSMutableString *s = [NSMutableString string];
@@ -147,9 +146,9 @@ static NSString *token(NSString *file) {
     return s;
 }
 static void publish(NSString *file, uint32_t port) {
-    NSData *d = [NSJSONSerialization dataWithJSONObject:@{@"url": [NSString stringWithFormat:@"ws://127.0.0.1:%u", port], @"jeton": gToken} options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys | NSJSONWritingWithoutEscapingSlashes error:nil];
+    NSData *d = [NSJSONSerialization dataWithJSONObject:@{@"url": [NSString stringWithFormat:@"ws://127.0.0.1:%u", port], @"token": gToken} options:NSJSONWritingPrettyPrinted | NSJSONWritingSortedKeys | NSJSONWritingWithoutEscapingSlashes error:nil];
     // Created as 0600: at no point can another account read it.
-    NSString *fresh = [file stringByAppendingString:@".neuf"];
+    NSString *fresh = [file stringByAppendingString:@".new"];
     [NSFileManager.defaultManager removeItemAtPath:fresh error:nil];
     if (![NSFileManager.defaultManager createFileAtPath:fresh contents:d attributes:@{NSFilePosixPermissions: @0600}] || rename(fresh.fileSystemRepresentation, file.fileSystemRepresentation)) yp_log_c("outlet: could not write the token");
 }
@@ -189,13 +188,13 @@ void yr_say(uint64_t client, uint32_t category, const uint8_t *pa, size_t na, co
         NSString *b = [[NSString alloc] initWithBytes:pb length:nb encoding:NSUTF8StringEncoding] ?: @"";
         NSDictionary *m;           // a JSON boolean comes from @YES or a BOOL; `@(x != 0)` is an int, written as 1
         switch (category) {
-            case 1: m = @{@"type": @"ecoute", @"pret": x != 0 ? @YES : @NO}; break;
-            case 2: m = @{@"type": @"niveau", @"v": @(round(x * 1000) / 1000)}; break;
-            case 3: m = @{@"type": @"parole"}; break;
-            case 4: m = @{@"type": @"texte", @"stable": a, @"provisoire": b}; break;
-            case 5: m = @{@"type": @"finalisation"}; break;
-            case 6: m = @{@"type": @"final", @"texte": a, @"duree_s": @(round(x * 100) / 100)}; break;
-            case 7: m = @{@"type": @"annule"}; break;
+            case 1: m = @{@"type": @"listening", @"ready": x != 0 ? @YES : @NO}; break;
+            case 2: m = @{@"type": @"level", @"v": @(round(x * 1000) / 1000)}; break;
+            case 3: m = @{@"type": @"speech"}; break;
+            case 4: m = @{@"type": @"text", @"stable": a, @"tentative": b}; break;
+            case 5: m = @{@"type": @"finalizing"}; break;
+            case 6: m = @{@"type": @"final", @"text": a, @"duration_s": @(round(x * 100) / 100)}; break;
+            case 7: m = @{@"type": @"cancelled"}; break;
             default: m = error(a, b, x != 0);
         }
         dispatch_async(queue(), ^{

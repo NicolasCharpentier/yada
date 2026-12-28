@@ -67,7 +67,7 @@ priv fn Outlet.say(mut p: Outlet, client: u64, move m: Message) { p.effects.push
 
 pub fn text(stable: str, tentative: str) -> Message { .Text { stable: stable.clone(), tentative: if stable.is_empty() || tentative.is_empty() { tentative.clone() } else { " $tentative" } } }
 
-pub fn simulated_fault() -> Message { .Error { code: "moteur", message: "Micro indisponible (simulation)", end: true } }
+pub fn simulated_fault() -> Message { .Error { code: "engine", message: "Micro indisponible (simulation)", end: true } }
 
 priv fn Outlet.simulated(p: Outlet, client: u64) -> bool {
     for s in p.simulations { if s.client == client { return true } }
@@ -80,7 +80,7 @@ priv fn Outlet.forget(mut p: Outlet, client: u64) {
 
 /// `end` is false for a client already dictating: its dictation goes on.
 priv fn Outlet.refuse(mut p: Outlet, client: u64) {
-    p.say(client, .Error { code: "occupe", message: "Une dictée est déjà en cours", end: client != p.client && !p.simulated(client) })
+    p.say(client, .Error { code: "busy", message: "Une dictée est déjà en cours", end: client != p.client && !p.simulated(client) })
 }
 
 /// Advances the simulated dictations.
@@ -163,12 +163,12 @@ pub fn Outlet.engine(mut p: Outlet, r: yada.contracts.Reply, ready: bool) {
             if p.record { p.effects.push(.Record { dictation: p.dictation }) }
             p.say(c, .Final { text: text.clone(), duration_s: duration_s })
         }
-        .Error { message } => p.say(c, .Error { code: "moteur", message: message.clone(), end: false })
+        .Error { message } => p.say(c, .Error { code: "engine", message: message.clone(), end: false })
         .Failure { message } => {
             p.client = 0
             // The engine keeps enough to answer a `Stop`: make it forget.
             p.effects.push(.Engine { cmd: .Cancel })
-            p.say(c, .Error { code: "moteur", message: message.clone(), end: true })
+            p.say(c, .Error { code: "engine", message: message.clone(), end: true })
         }
     }
 }

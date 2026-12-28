@@ -30,7 +30,7 @@ test "outlet: a whole dictation" {
 test "outlet: one dictation at a time, and each to its own" {
     let p = Outlet.new()
     p.request(1, FAST, true)
-    assert p.arrivals(1) == [Message.Error { code: "occupe", message: "Une dictée est déjà en cours", end: true }]
+    assert p.arrivals(1) == [Message.Error { code: "busy", message: "Une dictée est déjà en cours", end: true }]
     assert !p.active()
     p.request(1, FAST, false)
     p.effects.clear()
@@ -102,7 +102,7 @@ test "simulation: stopped, cancelled, abandoned" {
     let _ = p.play(1, 0.0, 1.2)
     // One at a time per client; its own goes on.
     p.request(1, FAST, false)
-    assert p.arrivals(1) == [Message.Error { code: "occupe", message: "Une dictée est déjà en cours", end: false }]
+    assert p.arrivals(1) == [Message.Error { code: "busy", message: "Une dictée est déjà en cours", end: false }]
     p.request(1, .Stop, false)
     let r = p.play(1, 1.2, 1.0)
     assert r[r.len() - 1] is .Final { text, .. } && text == "un deux"
@@ -122,7 +122,7 @@ test "simulation: nobody speaks, and faults" {
     let r = p.play(1, 7.9, 1.0)
     assert r[r.len() - 1] is .Final { text, .. } && text == ""
     p.request(1, simulate("un", .Busy), false)
-    assert p.arrivals(1) == [Message.Error { code: "occupe", message: "Une dictée est déjà en cours", end: true }]
+    assert p.arrivals(1) == [Message.Error { code: "busy", message: "Une dictée est déjà en cours", end: true }]
     p.request(1, simulate("", .Engine), false)
     assert p.play(1, 0.0, 1.0) == [simulated_fault()]
     p.request(1, simulate("un", .Engine), false)

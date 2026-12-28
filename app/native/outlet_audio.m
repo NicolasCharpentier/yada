@@ -1,5 +1,4 @@
 // Optional diagnostics for the outlet. The client chooses no path and receives no audio.
-// The French names "audio-prise" and "Prise-…" are the on-disk format.
 #import <Foundation/Foundation.h>
 #include <sys/stat.h>
 #include "bridge.h"
@@ -10,7 +9,7 @@ static NSString *folder;
 static dispatch_queue_t writing;
 
 void yr_audio_folder(NSString *base) {
-    folder = [base stringByAppendingPathComponent:@"audio-prise"];
+    folder = [base stringByAppendingPathComponent:@"outlet-audio"];
     writing = dispatch_queue_create("yada.outlet-audio", DISPATCH_QUEUE_SERIAL);
 }
 
@@ -46,7 +45,7 @@ static BOOL save(NSData *pcm, NSDate *date) {
 
     NSDateFormatter *format = [NSDateFormatter new];
     format.locale = [NSLocale localeWithLocaleIdentifier:@"en_US_POSIX"];
-    format.dateFormat = @"'Prise-'yyyy-MM-dd HH.mm.ss.SSS'.wav'";
+    format.dateFormat = @"'Outlet-'yyyy-MM-dd HH.mm.ss.SSS'.wav'";
     NSString *name = [format stringFromDate:date];
     NSString *output = [folder stringByAppendingPathComponent:name];
     if ([fm fileExistsAtPath:output] ||
@@ -55,7 +54,7 @@ static BOOL save(NSData *pcm, NSDate *date) {
     // Only touch files that follow our naming convention, never the folder's other files.
     NSArray *names = [fm contentsOfDirectoryAtPath:folder error:nil];
     if (!names) return NO;
-    NSPredicate *outlet = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"Prise-[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}\\.[0-9]{2}\\.[0-9]{2}\\.[0-9]{3}\\.wav"];
+    NSPredicate *outlet = [NSPredicate predicateWithFormat:@"SELF MATCHES %@", @"Outlet-[0-9]{4}-[0-9]{2}-[0-9]{2} [0-9]{2}\\.[0-9]{2}\\.[0-9]{2}\\.[0-9]{3}\\.wav"];
     NSArray *sorted_list = [[names filteredArrayUsingPredicate:outlet] sortedArrayUsingSelector:@selector(compare:)];
     for (NSUInteger i = 0; i + 30 < sorted_list.count; i++) {
         NSString *old = [folder stringByAppendingPathComponent:sorted_list[i]];
