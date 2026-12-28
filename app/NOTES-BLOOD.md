@@ -179,7 +179,9 @@ same role. When a channel closes, `recv` fails with `std.sync.ChannelClosed`.
 - **With the screen locked, no window can take the keyboard.** It is not a bug of the app.
 - **Dead keys and IME**: Blood only composes in its own fields. `yp_keyboard` enables it through
   `blood_ui_set_ime_cursor`.
-- The shortcut goes through Carbon in `bridge.m`, to choose the combination at launch.
+- The shortcut goes through Carbon in `shortcut.m`, to choose the combination.
+- **A local event monitor sees no key**: `sendEvent:` calls them, and Blood bypasses it for a panel's keys. To
+  read a combination, `shortcut.m` replaces `nextEventMatchingMask:…` and filters the queue itself.
 - Menu bar icon: nothing in Blood (issue #169), hence `native/menu.m`.
 - Blood reads some options itself (`--headless-render`, `--headless-daemon`): do not reuse these names.
 - The canvas hooks into `blood_mac_set_post_pass`. It is not a stable public API: it is the first place to look

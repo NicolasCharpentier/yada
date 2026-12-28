@@ -17,6 +17,8 @@ pub layer Fake: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
     fn last(i: u64) -> Option<str> { .None }
     fn menu(m: yada.contracts.MenuState) { Native.menu(compose_menu(m, [])) }
     fn shortcut(combination: str) -> str { lay(combination) }
+    fn label(combination: str) -> str { label(combination) }
+    fn capture(is_active: bool) { yada.bridge.Panel.capture(if is_active { 1 } else { 0 }) }
 }
 
 /// The fake system for headless trials: no menu icon, no text in the log.
@@ -33,4 +35,6 @@ pub layer Headless: yada.contracts.System needs { Native, yada.bridge.Panel, yad
     fn last(i: u64) -> Option<str> { .None }
     fn menu(m: yada.contracts.MenuState) {}
     fn shortcut(combination: str) -> str { lay(combination) }
+    fn label(combination: str) -> str { label(combination) }
+    fn capture(is_active: bool) { yada.bridge.Panel.capture(if is_active { 1 } else { 0 }) }
 }

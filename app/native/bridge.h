@@ -15,4 +15,5 @@ enum {                       // mirrored in src/system/real.blood
     YP_SHORTCUT = 2,
     YP_MIC = 3,            // number = 0 not requested, 1 refused, 2 granted
     YP_PASTE = 4,          // number = 1 success, 0 failure (text = reason)
+    YP_CAPTURE = 5,        // text = combination; number = 1 once released, 0 while it is held
 };

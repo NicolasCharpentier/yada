@@ -1,4 +1,4 @@
-/// `native/bridge.m` as seen from Blood, and the typed queues between threads.
+/// `native/bridge.m` and `native/shortcut.m` as seen from Blood, and the typed queues between threads.
 namespace yada.bridge
 
 /// Safe from any thread.
@@ -23,8 +23,10 @@ pub extern service Panel {
     fn dark() -> u32 = "yp_dark"
     fn screen(x: f32, y: f32, mut o: [f32]) = "yp_screen"
     fn shortcut(s: [u8]) -> i32 = "yp_shortcut"
+    fn shortcut_label(s: [u8], mut o: [u8]) -> u64 = "yp_shortcut_label"
+    fn capture(is_active: u32) = "yp_capture"
     fn shortcut_simulate() = "yp_shortcut_simulate"
-    fn simulated_keystroke(host: u64, s: [u8], code: u32) = "yp_simulated_keystroke"
+    fn simulated_keystroke(host: u64, s: [u8], code: u32, mods: u64) = "yp_simulated_keystroke"
     fn clipboard(mut o: [u8]) -> u64 = "yp_clipboard"
 }
 

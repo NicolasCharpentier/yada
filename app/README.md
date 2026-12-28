@@ -1,7 +1,7 @@
 # The Yada app
 
 Written in [Blood](https://github.com/anomalyco/blood) **v0.0.23** (pre-alpha). Identifier `dev.yada.app`,
-shortcut Cmd+D, data in `~/Library/Application Support/yada/`, log in `~/Library/Logs/yada.log`.
+shortcut Cmd+D by default, data in `~/Library/Application Support/yada/`, log in `~/Library/Logs/yada.log`.
 
 - Dictate from another app of this Mac, or simulate a dictation: [OUTLET.md](OUTLET.md).
 - Traps of the language, drawing, performance: [NOTES-BLOOD.md](NOTES-BLOOD.md).
@@ -12,7 +12,7 @@ shortcut Cmd+D, data in `~/Library/Application Support/yada/`, log in `~/Library
 ```sh
 cd app                              # or ./run-app.sh from the root
 ./run-app.sh                        # builds, signs, replaces the running instance, launches
-./run-app.sh --shortcut cmd+shift+e # options go to the app
+./run-app.sh --shortcut cmd+shift+e # options go to the app; this one lasts until it quits
 YADA_NO_LAUNCH=1 ./run-app.sh       # builds and signs, stops and launches nothing
 ```
 
@@ -52,7 +52,7 @@ All these commands start from `app/`, with Blood in the `PATH`.
 | Transcribe a WAV | `./build/yada --transcribe tests/audio/two-sentences-stop.wav` |
 | Outlet, end to end, on a WAV | `node scripts/outlet-trial.mjs` |
 | Dictation, end to end, in the signed bundle, nothing displayed | `scripts/bundle-trial.sh` |
-| Caret, paste, menu and permissions, simulated | `src/system/trials/run.sh` |
+| Caret, paste, menu, permissions and shortcut capture, simulated | `src/system/trials/run.sh` |
 
 - **`proofs`** stands for the scenes where gestures interrupt each other (a burst of corrections, resuming
   right after editing, an early cancellation…). Each one can be captured by name.
@@ -123,8 +123,24 @@ A new `.m` file must be declared in `package.blood`.
 `src/showcase.blood`. ← → changes theme, ↑ ↓ or the wheel scrolls, Space replays everything, N toggles light
 and dark, Escape closes. A saved shader recompiles without closing it; Blood code needs a relaunch. A theme
 added to the registry appears there by itself. Each scene is placed by `Canvas.framing`, which gives it its
-own coordinates: the theme believes it draws on a small screen. The settings come from `Theme.draw_config`,
-with the sample values of `src/core/config.blood`: they are a drawing, not a working menu yet.
+own coordinates: the theme believes it draws on a small screen.
+
+## Settings
+
+“Réglages…” in the menu, then the keyboard only: Enter changes, ⌫ puts the default back, Escape closes. One
+setting for now, the shortcut. Choices take effect at once and are kept in `settings.json`, in the data folder
+(`src/core/preferences.blood`); an empty value means "the default".
+
+Behavior and drawing are apart: `Session` fills `State.settings` (lines, values, hints), and a theme only draws
+that. To add a setting: a field in `Preferences`, a line in `Session.show_settings`, an `Order` that `app.blood`
+carries out. Themes have nothing to change.
+
+- A shortcut is stored by the place of its key ("ctrl+alt+k2"), so it survives a change of keyboard layout. On
+  the command line, letters work too: `--shortcut ctrl+alt+d`.
+- While a combination is typed, the current shortcut is withdrawn, and the new one is set when the keys are
+  released (`native/shortcut.m`).
+- Refused: keys that write (no Cmd, Ctrl or Option), and Cmd+A, C, V, X, Z, S, Q, W (`src/core/shortcut.blood`).
+- macOS does not say that another app uses a combination. If that app takes the keyboard, the window says so.
 
 ## Writing a theme
 
@@ -135,10 +151,12 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas)     // the overlay, 
 pub fn zones(e: yada.state.State) -> yada.contracts.Zones       // what catches the mouse
 pub fn draw_permissions(e, mut t)                               // first launch
 pub fn permissions_zones(e) -> yada.contracts.PermissionsZones
+pub fn draw_settings(e, mut t)                                  // the settings window
+pub fn settings_card(e) -> yada.canvas.Rect                     // its place
 pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets, optional
 ```
 
-Copy `src/themes/base/` (150 lines and one shader) to `src/themes/<id>/`, then add one line per function in
+Copy `src/themes/base/` (200 lines and one shader) to `src/themes/<id>/`, then add one line per function in
 `registry.blood`. `--theme`, the captures, the showcase and the tests see it by themselves; the menu does if
 it is in `selectable()`. To have its animations checked for jumps, add what matters in its shaders to
 `magnitudes()` in `src/core/continuity.blood`. `src/core/drawing.blood` provides the dictation and the

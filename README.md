@@ -1,6 +1,6 @@
 # Yada: Yet Another Dictation App
 
-Voice dictation for macOS, 100% local. Press Cmd+D, talk, and your words appear live at the bottom of
+Voice dictation for macOS, 100% local. Press Cmd+D (or the shortcut you choose), talk, and your words appear live at the bottom of
 the screen. Say "stop" to review them, or "valide" to send them straight to the app you were in.
 
 - **Live text.** A streaming model shows words as you speak; a more precise one rereads each sentence.

@@ -157,6 +157,9 @@ pub enum SystemEvt {
     ChooseTheme { id: str }
     CopyRecent { i: u64 }
     ShowPermissions
+    ShowSettings
+    /// Keys typed during `System.capture`. `whole`: released; otherwise what is held right now.
+    Captured { combination: str, whole: bool }
     RequestAccessibility
     Quit
 }
@@ -185,6 +188,11 @@ pub service System {
     fn menu(m: MenuState)
     /// Sets the global shortcut. Returns a readable error, or "" if all is well.
     fn shortcut(combination: str) -> str
+    /// How the user reads a combination: "⌘D".
+    fn label(combination: str) -> str
+    /// Reads combinations on the panel's keyboard, answered by `Captured`. The shortcut is withdrawn: call
+    /// `shortcut` again afterwards.
+    fn capture(is_active: bool)
 }
 
 // ---- Themes --------------------------------------------------------------------------------

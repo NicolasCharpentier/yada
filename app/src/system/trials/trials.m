@@ -5,6 +5,7 @@
 #include "../../../native/insertion.m"
 #include "../../../native/menu.m"
 #include "../../../native/permissions.m"
+#include "../../../native/shortcut.m"
 #include <time.h>
 
 // ---- Stand-ins for the bridge --------------------------------------------------------------
@@ -331,6 +332,60 @@ static void trials_permissions(void) {
     say("Accessibility change: the loop is woken", gWakeups > 0);
 }
 
+// ---- Shortcut ------------------------------------------------------------------------------
+static NSString *label(NSString *c) {
+    uint8_t o[128];
+    size_t n = yp_shortcut_label((const uint8_t *)c.UTF8String, strlen(c.UTF8String), o, sizeof o);
+    return to_string(o, n);
+}
+static int32_t lay(const char *c) { return yp_shortcut((const uint8_t *)c, strlen(c)); }
+// Posts a key event to our own queue and reads the queue like Blood does. True if it came through.
+static BOOL key_event(NSEventType type, UInt16 code, NSEventModifierFlags f, BOOL repeat) {
+    BOOL flags = type == NSEventTypeFlagsChanged;
+    NSEvent *e = [NSEvent keyEventWithType:type location:NSZeroPoint modifierFlags:f timestamp:0 windowNumber:0 context:nil characters:flags ? @"" : @"x" charactersIgnoringModifiers:flags ? @"" : @"x" isARepeat:repeat keyCode:code];
+    [NSApp postEvent:e atStart:NO];
+    return [NSApp nextEventMatchingMask:NSEventMaskKeyDown | NSEventMaskKeyUp | NSEventMaskFlagsChanged untilDate:[NSDate dateWithTimeIntervalSinceNow:0.2] inMode:NSDefaultRunLoopMode dequeue:YES] != nil;
+}
+static NSString *captured(void) {
+    NSMutableArray *o = [NSMutableArray array];
+    @synchronized(gEvts) {
+        for (NSArray *e in gEvts) if ([e[0] intValue] == YP_CAPTURE) [o addObject:[NSString stringWithFormat:@"%@%@", [e[1] intValue] ? @"=" : @"", e[2]]];
+        [gEvts removeAllObjects];
+    }
+    return [o componentsJoinedByString:@" "];
+}
+static void trials_shortcut(void) {
+    say("label: modifiers in the order of the menus", [label(@"cmd+shift+alt+ctrl+k49") isEqualToString:@"⌃⌥⇧⌘Espace"]);
+    say("label: modifiers alone, function key, nonsense", [label(@"ctrl+alt") isEqualToString:@"⌃⌥"] && [label(@"k80") isEqualToString:@"F19"] && !label(@"cmd+nope").length && !label(@"k999").length);
+    // Whatever the layout of this Mac: the key found for a letter is the one marked with it.
+    BOOL found = YES;
+    for (NSString *c in @[@"a", @"d", @"m", @"q", @"z"]) found &= [label([@"cmd+" stringByAppendingString:c]) isEqualToString:[@"⌘" stringByAppendingString:c.uppercaseString]] && [typed_by(code_of(c)) isEqualToString:c.uppercaseString];
+    say("a letter is the key marked with it in the current layout", found);
+    say("a combination nobody uses is set", lay("ctrl+alt+shift+k80") == 0 && gRef);
+    say("an unreadable one leaves the previous one", lay("ctrl+nope") == 1 && lay("ctrl+alt") == 1 && gRef);
+
+    [gEvts removeAllObjects];
+    NSEventModifierFlags cmd = NSEventModifierFlagCommand, alt = NSEventModifierFlagOption;
+    say("without a capture, keys pass", key_event(NSEventTypeKeyDown, 2, alt, NO) && !captured().length);
+    yp_capture(1);
+    say("capture: the shortcut is withdrawn", !gRef);
+    key_event(NSEventTypeKeyUp, 36, 0, NO);
+    key_event(NSEventTypeFlagsChanged, 58, alt, NO);
+    BOOL passed = key_event(NSEventTypeKeyDown, 2, alt, NO) | key_event(NSEventTypeKeyDown, 2, alt, YES) | key_event(NSEventTypeKeyUp, 2, alt, NO);
+    NSString *c = captured();
+    say("held, then released: one choice, repeats and the release of Enter ignored", !passed && [c isEqualToString:@"alt alt+k2 =alt+k2"]);
+    key_event(NSEventTypeKeyDown, 12, cmd, NO);
+    key_event(NSEventTypeFlagsChanged, 55, 0, NO);
+    c = captured();
+    say("Cmd released first, without the key's own release", [c isEqualToString:@"cmd+k12 =cmd+k12"]);
+    key_event(NSEventTypeKeyDown, 53, 0, NO);
+    key_event(NSEventTypeKeyUp, 53, 0, NO);
+    say("Escape comes back too", [captured() isEqualToString:@"k53 =k53"]);
+    yp_capture(0);
+    say("afterwards, keys pass again", key_event(NSEventTypeKeyDown, 2, 0, NO) && !captured().length);
+    withdraw();
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         gEvts = [NSMutableArray array];
@@ -341,6 +396,7 @@ int main(int argc, char **argv) {
         trials_paste();
         trials_panel();
         trials_permissions();
+        trials_shortcut();
         images(argc > 1 ? @(argv[1]) : @".");
         printf("%d failure(s)\n", gFailures);
         return gFailures != 0;

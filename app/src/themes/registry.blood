@@ -69,14 +69,19 @@ pub fn Theme.draw_permissions(th: Theme, e: yada.state.State, mut t: yada.canvas
     }
 }
 
-/// Draws the settings window. Returns false while the theme has none.
-pub fn Theme.draw_config(th: Theme, c: yada.config.Pane, mut t: yada.canvas.Canvas) -> bool needs { yada.canvas.Native } {
+/// Draws the settings window (`e.settings`).
+pub fn Theme.draw_settings(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     match th {
-        .Gallium => {
-            yada.themes.gallium.config.draw(c, mut t)
-            true
-        }
-        _ => false
+        .Base => yada.themes.base.draw_settings(e, mut t)
+        .Gallium => yada.themes.gallium.settings.draw(e, mut t)
+    }
+}
+
+/// Where the settings window is: it keeps the mouse from the apps underneath.
+pub fn Theme.settings_card(th: Theme, e: yada.state.State) -> yada.canvas.Rect needs { yada.canvas.Native } {
+    match th {
+        .Base => yada.themes.base.settings_card(e)
+        .Gallium => yada.themes.gallium.settings.card(e)
     }
 }
 
@@ -108,7 +113,7 @@ pub fn Theme.interface(th: Theme, e: yada.state.State, mut v: ui.View<yada.Msg>)
 /// Everything the state machine needs to know about the theme at this instant.
 pub fn Theme.setting(th: Theme, e: yada.state.State) -> yada.session.Setting needs { yada.canvas.Native } {
     let r = yada.session.Setting { layout: th.layout(), cadence: th.cadence() }
-    if e.view is .Permissions { r.permissions_zones = th.permissions_zones(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
+    if e.view is .Permissions { r.permissions_zones = th.permissions_zones(e) } else if e.view is .Settings { r.settings_card = th.settings_card(e) } else if e.phase is .Editing { r.zones = th.zones(e) }
     r
 }
 
@@ -125,8 +130,10 @@ pub fn Theme.show(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) nee
         .Dictation => {
             // Dictation started from the permissions screen: that one finishes withdrawing underneath.
             if e.permissions.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_permissions(e, mut t) } }
+            if e.settings.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_settings(e, mut t) } }
             th.draw(e, mut t)
         }
         .Permissions => th.draw_permissions(e, mut t)
+        .Settings => th.draw_settings(e, mut t)
     }
 }

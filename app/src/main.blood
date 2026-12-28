@@ -6,7 +6,7 @@ const HELP: str = """
 
       (no option)              starts the app; Cmd+D starts and stops dictation
       --theme ID               gallium (the default), or base, the example to start from
-      --shortcut cmd+d
+      --shortcut cmd+d         for this launch only, whatever the settings window has stored
       --dark | --light         forces the appearance
       --demo                   plays all the states in a loop, without mic or model
       --showcase               all the windows of a theme, live, in a single window
@@ -125,9 +125,12 @@ pub fn main() -> u8 {
             }
             theme = th
         }
+        let preferences = if fake { "" } else { "$data/settings.json" }
+        let chosen = yada.preferences.load(preferences).shortcut
         let options = Options {
             theme: theme
-            shortcut: value(args, "--shortcut") ?? "cmd+d"
+            shortcut: value(args, "--shortcut") ?? (if chosen.is_empty() { yada.shortcut.FALLBACK.clone() } else { chosen })
+            preferences: preferences
             dark: dark
             demo: demo
             smoothness: smoothness

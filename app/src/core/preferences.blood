@@ -1,0 +1,18 @@
+/// What the user chose in the settings window, in `settings.json`. An empty value means "never chosen":
+/// the default applies, and may change from one version to the next.
+namespace yada.preferences
+
+@derive(std.Json, Eq, Show)
+pub struct Preferences {
+    pub shortcut: str = ""
+}
+
+/// Missing or unreadable file: the defaults.
+pub fn load(path: str) -> Preferences needs { std.sys.Fs } {
+    try { std.json.decode<Preferences>(std.sys.Fs.read_text(path)?)? } catch { std.sys.IoError { .. } | Malformed { .. } | std.json.Bad { .. } => Preferences {} }
+}
+
+/// Temporary file then rename: never a half-written file. Empty path: a trial, nothing is kept.
+pub fn store(path: str, p: Preferences) needs { std.sys.Fs } fails { std.sys.IoError } {
+    if !path.is_empty() { std.sys.Fs.write_atomic(path, std.json.encode(p))? }
+}

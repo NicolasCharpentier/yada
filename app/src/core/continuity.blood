@@ -77,18 +77,26 @@ priv fn follow(a: Vec<yada.canvas.Trace>, b: Vec<yada.canvas.Trace>, mut e: Gap)
         }
         let tracked = magnitudes(q.name)
         if !tracked.is_empty() {
-            let seen = false
+            // The same body, where it was: several may share a shader (the settings plate and its drop).
+            let best: Option<Gap> = .None
             for r in b {
                 if r.name != q.name { continue }
+                let d = Gap {}
                 for w in tracked {
                     let v = std.f32.abs(q.p[w.i] - r.p[w.i]) / w.threshold
-                    if v > e.v { e.note(v, "${q.name}, parameter ${w.i}: ${q.p[w.i]} and ${r.p[w.i]}") }
+                    if v > d.v { d.note(v, "${q.name}, parameter ${w.i}: ${q.p[w.i]} and ${r.p[w.i]}") }
                 }
-                e.note(std.f32.abs(material(q) - material(r)) / TINT, "${q.name}, opacity")
-                seen = true
-                break
+                d.note(std.f32.abs(material(q) - material(r)) / TINT, "${q.name}, opacity")
+                if best is .Some(m) { if m.v <= d.v { continue } }
+                best = .Some(d)
             }
-            if !seen { e.note(material(q) / TINT, "${q.name}, presence") }
+            // Or it has just come, or gone: its own opacity is the gap.
+            let alone = material(q) / TINT
+            if best is .Some(m) { if m.v <= alone {
+                e.note(m.v, m.what)
+                continue
+            } }
+            e.note(alone, "${q.name}, presence")
             continue
         }
         let o = q.veil * piece(q)

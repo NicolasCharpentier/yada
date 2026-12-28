@@ -57,16 +57,44 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         } else {
             p.say("the panel receives the keyboard", yada.bridge.Panel.has_keyboard(host) != 0)
         }
-        yada.bridge.Panel.simulated_keystroke(host, "é", 14)
-        yada.bridge.Panel.simulated_keystroke(host, "!", 18)
+        yada.bridge.Panel.simulated_keystroke(host, "é", 14, 0)
+        yada.bridge.Panel.simulated_keystroke(host, "!", 18, 0)
     } else if p.stage == 4 {
         p.say("keystroke received by the editor: “${e.editor.text}”", e.editor.text.ends_with("é!"))
-        yada.bridge.Panel.simulated_keystroke(host, "\r", 36)
+        yada.bridge.Panel.simulated_keystroke(host, "\r", 36, 0)
         p.a = t + 1.2
-    } else {
+    } else if p.stage == 5 {
         p.say("Enter → sending then withdrawal (${e.phase}), keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
-        yada.bridge.log("${p.failures} failure(s), ${p.ignores} unverifiable point(s)")
-        return true
+        p.say("“Réglages…” in the menu", yada.system.Native.menu_click("settings") != 0)
+        p.a = t + 0.8
+    } else if p.stage == 6 {
+        p.say("settings open, on ${s.shortcut}", e.view is .Settings && e.settings.value() == s.shortcut)
+        if yada.bridge.Panel.has_keyboard(host) == 0 && yada.bridge.Panel.locked() != 0 {
+            p.ignores += 1
+            yada.bridge.log("UNVERIFIABLE choosing a shortcut: the screen is locked, macOS keeps the keyboard")
+            return p.finish()
+        }
+        yada.bridge.Panel.simulated_keystroke(host, "\r", 36, 0)
+    } else if p.stage == 7 {
+        p.say("Enter → waits for a combination", e.settings.capturing)
+        // Ctrl+Option+Shift+F19, that nobody uses: it is really set, for a second.
+        yada.bridge.Panel.simulated_keystroke(host, "", 80, 0xE0000)
+    } else if p.stage == 8 {
+        p.say("combination typed, then set: ${s.shortcut}", !e.settings.capturing && s.shortcut == "⌃⌥⇧F19" && e.settings.value() == s.shortcut)
+        yada.bridge.Panel.shortcut_simulate()
+        p.a = t + 0.8
+    } else if p.stage == 9 {
+        p.say("the new shortcut dictates, and closes the settings (${e.phase})", e.view is .Dictation && e.phase is .Listening | .Dictation)
+        let _ = yada.system.Native.menu_click("cancel")
+        p.a = t + 0.8
+    } else {
+        p.say("cancelled, keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
+        return p.finish()
     }
     false
+}
+
+priv fn Checks.finish(p: Checks) -> bool needs { yada.bridge.Thread } {
+    yada.bridge.log("${p.failures} failure(s), ${p.ignores} unverifiable point(s)")
+    true
 }

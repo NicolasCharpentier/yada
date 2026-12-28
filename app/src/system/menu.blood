@@ -3,16 +3,9 @@
 /// processing) and the tooltip.
 namespace yada.system
 
-/// "cmd+shift+d" → "Cmd+Shift+D".
-pub fn readable(shortcut: str) -> str {
-    let o: Vec<str> = []
-    for m in shortcut.split("+") { o.push(if m.is_empty() { "" } else { "${std.text.upper(m[0..1])}${m[1..m.len()]}" }) }
-    std.text.join(o, "+")
-}
-
 /// `recents`: labels of the last dictations, most recent first.
 pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
-    let r = readable(m.shortcut)
+    let r = m.shortcut
     let icon = if m.phase is .Listening | .Dictation { "listening" } else if m.phase is .Finalizing { "processing" } else { "idle" }
     let o: Vec<str> = ["icon\t@\t$icon", "tooltip\t@\tYada — $r"]
     match m.phase {
@@ -48,6 +41,7 @@ pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
     if m.accessibility { o.push("info\tg\tAccessibilité : autorisée") } else { o.push("accessibility\t\tAccessibilité : requise (cliquer pour autoriser)") }
     if !m.error.is_empty() { o.push("info\tg\tDernière erreur : ${excerpt(m.error, 64)}") }
     o.push("-")
+    o.push("settings\t${if m.phase is .Idle { "" } else { "g" }}\tRéglages…")
     o.push("permissions\t\tVérifier les permissions")
     o.push("-")
     o.push("quit\t\tQuitter Yada")

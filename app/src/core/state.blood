@@ -4,7 +4,7 @@ namespace yada.state
 
 /// What the window shows.
 @derive(Copy, Eq, Show)
-pub enum Pane { Nothing, Dictation, Permissions }
+pub enum Pane { Nothing, Dictation, Permissions, Settings }
 
 /// Permissions screen of the first launch.
 @derive(Copy, Eq, Show)
@@ -30,6 +30,72 @@ pub struct Permissions {
 pub struct Highlights { pub mic: yada.curves.Spring = yada.curves.Spring {}, pub accessibility: yada.curves.Spring = yada.curves.Spring {}, pub close: yada.curves.Spring = yada.curves.Spring {}, pub mouse: yada.curves.Spring = yada.curves.Spring {} }
 
 pub fn Highlights.animated(f: Highlights) -> bool { f.mic.animated() || f.accessibility.animated() || f.close.animated() || f.mouse.animated() }
+
+/// The settings window: one line per setting. The focused one is changed with Enter.
+@derive(Eq, Show)
+pub struct Settings {
+    pub lines: Vec<Line> = []
+    pub focus: u64 = 0
+    /// What to do, what went wrong. One sentence; those fading out are still there.
+    pub hints: Vec<Message> = []
+    /// Waiting for a combination: the keys held show up as the value.
+    pub capturing: bool = false
+    /// The same, continuous.
+    pub capture: yada.curves.Spring = yada.curves.Spring {}
+    pub opened_at: f64 = 0.0
+    pub closed_at: Option<f64> = .None
+}
+
+/// A setting. `values`: the current one, and those fading out.
+@derive(Eq, Show)
+pub struct Line { pub name: str, pub values: Vec<Message> = [] }
+
+/// Replaces what `v` says with a cross-fade.
+priv fn replace(mut v: Vec<Message>, text: str, error: bool, t: f64) {
+    for i in 0..v.len() { if v[i].end.is_none() {
+        if v[i].text == text && v[i].error == error { return }
+        v[i].end = .Some(t)
+    } }
+    v.push(Message { text: text.clone(), error: error, a: t })
+}
+
+priv fn current(v: Vec<Message>) -> str {
+    for m in v { if m.end.is_none() { return m.text.clone() } }
+    ""
+}
+
+/// Opens on `lines` (name, value); all is there from the first frame.
+pub fn Settings.open(lines: Vec<(str, str)>, hint: str, t: f64) -> Settings {
+    let s = Settings { opened_at: t }
+    s.capture.align(0.0, t)
+    for (name, value) in lines { s.lines.push(Line { name: name.clone(), values: [Message { text: value.clone(), error: false, a: t - 1.0 }] }) }
+    s.hints.push(Message { text: hint.clone(), error: false, a: t - 1.0 })
+    s
+}
+
+pub fn Settings.say(mut s: Settings, hint: str, error: bool, t: f64) { replace(mut s.hints, hint, error, t) }
+
+/// Value of the focused line.
+pub fn Settings.write(mut s: Settings, value: str, t: f64) { replace(mut s.lines[s.focus].values, value, false, t) }
+
+pub fn Settings.value(s: Settings) -> str { current(s.lines[s.focus].values) }
+
+pub fn Settings.hint(s: Settings) -> str { current(s.hints) }
+
+priv fn Settings.advance(mut s: Settings, t: f64) {
+    s.capture.advance(t, 0.3, 1.0)
+    s.capture.target = if s.capturing { 1.0 } else { 0.0 }
+    s.hints.retain { m => t - (m.end ?? t) < 1.0 }
+    for i in 0..s.lines.len() { s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 } }
+}
+
+priv fn Settings.animated(s: Settings, t: f64) -> bool {
+    // Waiting for keys, the line breathes.
+    if s.capturing || s.capture.animated() || s.closed_at.is_some() || t - s.opened_at < 0.5 { return true }
+    for m in s.hints { if t - m.a < 0.5 { return true } }
+    for l in s.lines { for m in l.values { if t - m.a < 0.5 { return true } } }
+    false
+}
 
 /// A syllable: the microphone level rises at once. `rank`: its number within the dictation.
 @derive(Copy, Eq, Show)
@@ -173,6 +239,7 @@ pub struct State {
     pub mouse_x: f32 = -1.0
     pub mouse_y: f32 = -1.0
     pub permissions: Permissions = Permissions {}
+    pub settings: Settings = Settings {}
 }
 
 // ---- Readings useful to themes -------------------------------------------------------------
@@ -372,6 +439,7 @@ pub fn State.start(mut e: State, prefix: str, t: f64) {
     let resume = !prefix.trim().is_empty()
     // The permissions screen, if it was open, withdraws under the drop.
     if e.view is .Permissions && e.permissions.closed_at.is_none() { e.permissions.closed_at = .Some(t) }
+    if e.view is .Settings && e.settings.closed_at.is_none() { e.settings.closed_at = .Some(t) }
     e.view = .Dictation
     e.enter(if resume { yada.contracts.Phase.Dictation } else { yada.contracts.Phase.Listening }, t)
     // Resume without edits: the words are already there, in place, and finish their gestures.
@@ -540,6 +608,7 @@ pub fn State.advance(mut e: State, t: f64, layout: yada.contracts.Layout) needs 
     e.t = t
     e.smooth_level(t)
     if e.view is .Permissions { e.permissions.advance(t) }
+    if e.view is .Settings { e.settings.advance(t) }
     if e.view != Pane.Dictation { return }
     e.lines.advance(t, 0.38, 0.91)
     e.scrolled.advance(t, 0.3, 1.0)
@@ -679,6 +748,7 @@ pub fn State.animated(e: State) -> bool {
             if p.accessibility_at is .Some(d) { recent = recent || e.t - d < 1.5 }
             recent
         }
+        .Settings => e.settings.animated(e.t)
         .Dictation => {
             if !(e.phase is .Editing) { return !(e.phase is .Idle) }
             let v = e.validations()

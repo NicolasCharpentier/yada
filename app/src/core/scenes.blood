@@ -18,6 +18,9 @@ pub enum Gesture {
     TypeText { s: str }
     Compose { s: str }
     Permissions { mic: yada.contracts.Permission, accessibility: bool }
+    /// Opens the settings.
+    Settings
+    Captured { combination: str, label: str, whole: bool }
     PermissionsChanged { mic: yada.contracts.Permission, accessibility: bool }
 }
 
@@ -36,13 +39,13 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-granted"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-granted", "settings", "settings-capture", "settings-refused", "settings-changed"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
 /// `--continuity`) and can be captured by name, but are not part of "all".
 pub fn proofs() -> Vec<str> {
-    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "demo"]
+    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "settings-keyboard", "demo"]
 }
 
 /// The scenes of a comma-separated list, where "all" and "proofs" stand for their lists.
@@ -191,8 +194,23 @@ priv fn proof(name: str, mut v: Vec<Step>) -> f64 {
         key(mut v, 1.9, .Escape)
         return 2.5
     }
+    if name == "settings-keyboard" {
+        // Keys that follow one another faster than the fades, then a dictation over the window.
+        step(mut v, 0.0, .Settings)
+        key(mut v, 0.6, .Enter)
+        held(mut v, 1.2, "alt", "⌥")
+        held(mut v, 1.26, "ctrl+alt", "⌃⌥")
+        held(mut v, 1.32, "ctrl+alt+k2", "⌃⌥D")
+        step(mut v, 1.4, .Captured { combination: "ctrl+alt+k2", label: "⌃⌥D", whole: true })
+        key(mut v, 1.6, .Enter)
+        step(mut v, 1.8, .Captured { combination: "k53", label: "⎋", whole: true })
+        step(mut v, 2.2, .Toggle)
+        return 3.0
+    }
     0.0
 }
+
+priv fn held(mut v: Vec<Step>, a: f64, combination: str, label: str) { step(mut v, a, .Captured { combination: combination.clone(), label: label.clone(), whole: false }) }
 
 /// The whole demo in one go, with the same waits as `demo.blood`.
 priv fn demonstration(mut v: Vec<Step>) -> f64 {
@@ -337,6 +355,20 @@ pub fn scene(name: str) -> Option<Scene> {
         step(mut v, 2.0, .PermissionsChanged { mic: .Granted, accessibility: true })
         a = 3.0
         duration = 3.5
+    } else if name == "settings" {
+        step(mut v, 0.0, .Settings)
+        a = 1.0
+        duration = 1.5
+    } else if name == "settings-capture" || name == "settings-refused" || name == "settings-changed" {
+        step(mut v, 0.0, .Settings)
+        key(mut v, 0.8, .Enter)
+        if name == "settings-refused" { step(mut v, 1.6, .Captured { combination: "cmd+k8", label: "⌘C", whole: true }) } else {
+            held(mut v, 1.6, "ctrl", "⌃")
+            held(mut v, 1.75, "ctrl+alt", "⌃⌥")
+        }
+        if name == "settings-changed" { step(mut v, 2.1, .Captured { combination: "ctrl+alt+k2", label: "⌃⌥D", whole: true }) }
+        a = 2.9
+        duration = 3.4
     } else if name == "demo" {
         duration = demonstration(mut v)
         a = duration * 0.5
@@ -356,6 +388,7 @@ pub fn session(l: f32, h: f32, night: bool) -> yada.session.Session {
     s.mic = .Granted
     s.accessibility = true
     s.models = .Ready
+    s.shortcut = yada.shortcut.FALLBACK_LABEL.clone()
     s.state.l = l
     s.state.h = h
     s.state.target = .Some(target(l, h))
@@ -387,6 +420,12 @@ pub fn play(mut s: yada.session.Session, g: Gesture, r: yada.session.Setting, t:
             s.mic = mic
             s.accessibility = accessibility
             s.show_permissions(t)
+        }
+        .Settings => s.show_settings(t)
+        .Captured { combination, label, whole } => {
+            s.captured(combination, label, whole, t)
+            // Nobody carries out the orders here: macOS always says yes.
+            if whole && !s.state.settings.capturing && !yada.shortcut.gives_up(combination) { s.shortcut_set(label, "", t) }
         }
         .PermissionsChanged { mic, accessibility } => s.permissions(mic, accessibility, t)
     }

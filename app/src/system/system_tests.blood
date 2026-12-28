@@ -153,16 +153,18 @@ test "caption: local time and start of the text" {
 }
 
 priv fn state(phase: yada.contracts.Phase) -> yada.contracts.MenuState {
-    yada.contracts.MenuState { phase: phase, shortcut: "cmd+shift+d", models: .Ready, mic: .Granted, accessibility: true, themes: [("cobalt", "Cobalt"), ("onyx", "Onyx")], theme: "onyx" }
+    yada.contracts.MenuState { phase: phase, shortcut: "⇧⌘D", models: .Ready, mic: .Granted, accessibility: true, themes: [("cobalt", "Cobalt"), ("onyx", "Onyx")], theme: "onyx" }
 }
 
 test "menu: first line, cancelling and icon by phase" {
     let idle = compose_menu(state(.Idle), [])
-    assert idle.contains("toggle\t\tDémarrer la dictée (Cmd+Shift+D)")
+    assert idle.contains("toggle\t\tDémarrer la dictée (⇧⌘D)")
     assert idle.contains("icon\t@\tidle")
+    assert idle.contains("settings\t\tRéglages…")
     assert !idle.contains("cancel")
     let listening = compose_menu(state(.Dictation), [])
-    assert listening.contains("Arrêter et éditer (Cmd+Shift+D)")
+    assert listening.contains("settings\tg\tRéglages…")
+    assert listening.contains("Arrêter et éditer (⇧⌘D)")
     assert listening.contains("icon\t@\tlistening")
     assert listening.contains("cancel\t\tAnnuler la dictée")
     let end = compose_menu(state(.Finalizing), [])
@@ -170,7 +172,7 @@ test "menu: first line, cancelling and icon by phase" {
     assert end.contains("icon\t@\tprocessing")
     assert !end.contains("cancel")
     let editing = compose_menu(state(.Editing), [])
-    assert editing.contains("Reprendre la dictée (Cmd+Shift+D)")
+    assert editing.contains("Reprendre la dictée (⇧⌘D)")
     assert editing.contains("cancel")
 }
 
@@ -204,6 +206,7 @@ test "menu: every identifier leads to its command" {
     assert from_menu("cancel") == .Some(.CancelDictation)
     assert from_menu("permissions") == .Some(.ShowPermissions)
     assert from_menu("accessibility") == .Some(.RequestAccessibility)
+    assert from_menu("settings") == .Some(.ShowSettings)
     assert from_menu("quit") == .Some(.Quit)
     assert from_menu("theme:gallium") == .Some(.ChooseTheme { id: "gallium" })
     assert from_menu("recent:3") == .Some(.CopyRecent { i: 3 })

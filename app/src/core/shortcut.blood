@@ -1,0 +1,26 @@
+/// The dictation shortcut, as text: "ctrl+alt+k2" (see `native/shortcut.m`). What may be one, and what
+/// may not.
+namespace yada.shortcut
+
+/// Its key is looked up in the current keyboard layout.
+pub const FALLBACK: str = "cmd+d"
+pub const FALLBACK_LABEL: str = "⌘D"
+
+const ESCAPE: str = "k53"
+/// Function keys work alone: F1 to F20.
+const FUNCTIONS: str = " k122 k120 k99 k118 k96 k97 k98 k100 k101 k109 k103 k111 k105 k107 k113 k106 k64 k79 k80 k90 "
+/// With Cmd alone: what every app does with it. Cmd+V is also how Yada pastes, by the place of the key (k9).
+const EVERYWHERE: str = " ⌘A ⌘C ⌘V ⌘X ⌘Z ⌘S ⌘Q ⌘W "
+
+/// Escape alone: give up.
+pub fn gives_up(combination: str) -> bool { combination == ESCAPE }
+
+/// Why this combination is refused, in one sentence for the user; "" if it is fine.
+pub fn problem(combination: str, label: str) -> str {
+    let parts = combination.split("+")
+    let key = parts[parts.len() - 1].clone()
+    let strong = parts.contains("cmd") || parts.contains("ctrl") || parts.contains("alt")
+    if !strong && !FUNCTIONS.contains(" $key ") { return "Ajoute ⌘, ⌃ ou ⌥ : seule, cette touche sert à écrire." }
+    if combination == "cmd+k9" || EVERYWHERE.contains(" $label ") { return "$label sert déjà dans toutes les apps. Choisis-en un autre." }
+    ""
+}

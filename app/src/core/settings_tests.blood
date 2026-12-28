@@ -1,0 +1,125 @@
+/// The settings window without a window: what may be a shortcut, the capture, and what is kept.
+namespace yada.session
+
+priv fn opened() -> Session {
+    let s = Session.new()
+    s.mic = .Granted
+    s.accessibility = true
+    s.show_settings(1.0)
+    let _ = s.take()
+    s
+}
+
+priv fn press(mut s: Session, k: ui.KeyIn, t: f64) needs { yada.canvas.Native } { s.key(k, ui.Mods {}, yada.themes.Theme.Base.setting(s.state), t) }
+
+test "shortcut: what is refused, and why" {
+    assert yada.shortcut.problem("ctrl+alt+k2", "⌃⌥D") == ""
+    assert yada.shortcut.problem("cmd+k2", "⌘D") == ""
+    assert yada.shortcut.problem("alt+k49", "⌥Espace") == ""
+    assert yada.shortcut.problem("k96", "F5") == ""
+    assert yada.shortcut.problem("shift+k96", "⇧F5") == ""
+    assert yada.shortcut.problem("k2", "D").starts_with("Ajoute")
+    assert yada.shortcut.problem("shift+k2", "⇧D").starts_with("Ajoute")
+    assert yada.shortcut.problem("cmd+k8", "⌘C").contains("toutes les apps")
+    // The key Yada pastes with, whatever it is called.
+    assert yada.shortcut.problem("cmd+k9", "⌘K").contains("toutes les apps")
+    assert yada.shortcut.problem("shift+cmd+k8", "⇧⌘C") == ""
+}
+
+test "settings: a new shortcut, from Enter to the confirmation" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        press(mut s, .Enter, 2.0)
+        assert s.state.settings.capturing
+        assert s.take() == [Order.Capture { is_active: true }]
+        s.captured("alt+ctrl", "⌃⌥", false, 2.2)
+        assert s.state.settings.value() == "⌃⌥"
+        s.captured("ctrl+alt+k2", "⌃⌥D", false, 2.3)
+        assert s.take().is_empty()
+        s.captured("ctrl+alt+k2", "⌃⌥D", true, 2.4)
+        assert !s.state.settings.capturing
+        assert s.take() == [Order.Capture { is_active: false }, Order.SetShortcut { combination: "ctrl+alt+k2" }]
+        s.shortcut_set("⌃⌥D", "", 2.4)
+        assert s.state.settings.value() == "⌃⌥D"
+        assert s.state.settings.hint().contains("⌃⌥D")
+        // Closing gives the keyboard back.
+        press(mut s, .Escape, 3.0)
+        s.advance(3.4, yada.themes.Theme.Base.setting(s.state))
+        assert s.state.view is .Nothing
+        assert s.take().contains(Order.Keyboard { is_active: false })
+    }
+}
+
+test "settings: refused, given up, taken, keyboard lost" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        s.shortcut = "⌘D"
+        press(mut s, .Enter, 2.0)
+        let _ = s.take()
+        // Refused: the capture goes on.
+        s.captured("k2", "D", true, 2.2)
+        assert s.state.settings.capturing && s.take().is_empty()
+        assert s.state.settings.hint().starts_with("Ajoute")
+        s.captured("k53", "⎋", true, 2.6)
+        assert !s.state.settings.capturing
+        assert s.state.settings.value() == "⌘D"
+        assert s.take() == [Order.Capture { is_active: false }]
+        // Refused by macOS: the previous one stays.
+        press(mut s, .Enter, 3.0)
+        s.captured("alt+k2", "⌥D", true, 3.2)
+        s.shortcut_set("⌘D", "pris", 3.2)
+        assert s.state.settings.value() == "⌘D"
+        assert s.state.settings.hint() == "pris"
+        let _ = s.take()
+        // Another app reacted to the combination.
+        press(mut s, .Enter, 4.0)
+        s.capture_lost(4.2)
+        assert !s.state.settings.capturing
+        assert s.take().contains(Order.Capture { is_active: false })
+    }
+}
+
+test "settings: Backspace puts the default back, once" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        s.shortcut = "⌃⌥D"
+        press(mut s, .Backspace, 2.0)
+        assert s.take() == [Order.SetShortcut { combination: yada.shortcut.FALLBACK }]
+        s.shortcut_set(yada.shortcut.FALLBACK_LABEL, "", 2.0)
+        press(mut s, .Backspace, 2.5)
+        assert s.take().is_empty()
+    }
+}
+
+test "settings: dictating closes them, and never leaves the shortcut withdrawn" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        press(mut s, .Enter, 2.0)
+        let _ = s.take()
+        s.toggle(2.5)
+        assert s.state.view is .Dictation
+        let o = s.take()
+        assert o.contains(Order.Capture { is_active: false })
+        assert o.contains(Order.Keyboard { is_active: false })
+        // Not during a dictation.
+        s.show_settings(3.0)
+        assert s.state.view is .Dictation
+    }
+}
+
+test "preferences: round trip, defaults, unreadable or unknown content" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc } {
+        let d = std.os.temp_dir(std.sys.temp_dir(), "yada-settings")?
+        let f = "$d/settings.json"
+        assert yada.preferences.load(f) == yada.preferences.Preferences {}
+        yada.preferences.store(f, yada.preferences.Preferences { shortcut: "alt+k49" })?
+        assert yada.preferences.load(f).shortcut == "alt+k49"
+        std.sys.Fs.write_atomic(f, "{\"shortcut\":\"alt+k3\",\"later\":1}")?
+        assert yada.preferences.load(f).shortcut == "alt+k3"
+        std.sys.Fs.write_atomic(f, "{}")?
+        assert yada.preferences.load(f).shortcut == ""
+        std.sys.Fs.write_atomic(f, "{oops")?
+        assert yada.preferences.load(f).shortcut == ""
+        std.sys.Fs.remove_tree(d)?
+    }
+}

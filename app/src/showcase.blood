@@ -3,7 +3,7 @@
 /// The scenes are those of the captures (`yada.scenes`), drawn by the real engine.
 namespace yada.showcase
 
-/// `scene`: a name from `yada.scenes`, or "config". `looping`: the scene ends by disappearing, so it
+/// `scene`: a name from `yada.scenes`. `looping`: the scene ends by disappearing, so it
 /// replays endlessly; the others open directly on their most telling instant.
 struct Tile { title: str, scene: str, l: f32, h: f32, looping: bool = false }
 struct Group { title: str, tiles: Vec<Tile> }
@@ -21,7 +21,7 @@ priv fn groups() -> Vec<Group> {
     [
         Group { title: "Les trois fenêtres", tiles: [
             Tile { title: "En direct : dicter, relire, insérer", scene: "sending", l: 410.0, h: CARD_H, looping: true }
-            Tile { title: "Réglages", scene: "config", l: 456.0, h: CARD_H }
+            Tile { title: "Réglages", scene: "settings", l: 456.0, h: CARD_H }
             Tile { title: "Première configuration", scene: "permissions", l: CARD_W, h: CARD_H }
         ] }
         Group { title: "En direct, état par état", tiles: [
@@ -37,6 +37,7 @@ priv fn groups() -> Vec<Group> {
             live("Erreur", "error")
             live("Erreur longue", "long-error")
         ] }
+        Group { title: "Réglages, la suite", tiles: [card("Saisie d'un raccourci", "settings-capture"), card("Refusé", "settings-refused"), card("Retenu", "settings-changed")] }
         Group { title: "Première configuration, la suite", tiles: [card("Micro refusé", "permissions-denied"), card("Tout est autorisé", "permissions-granted")] }
     ]
 }
@@ -45,7 +46,6 @@ priv fn groups() -> Vec<Group> {
 struct LiveOne {
     tile: Tile
     r: yada.canvas.Rect
-    /// Empty for the settings, which have no scene.
     film: yada.film.Film
     duration: f64
     /// Film time at `start`; from there it advances with the clock.
@@ -142,20 +142,10 @@ priv fn Page.paint(mut p: Page, mut canvas: yada.canvas.Canvas, l: f32, h: f32, 
         }
         canvas.text(p.tiles[i].tile.title, place.x, place.y - 8.0, typeface(12.5, 500.0), gentle)
         let scene = yada.canvas.Rect { l: place.l, h: place.h }
-        if p.tiles[i].tile.scene != "config" {
-            p.tiles[i].film.go(ft)
-            canvas.framing(place, p.tiles[i].film.s.state.globals(p.theme.cadence()))
-            canvas.layer("canvas_backdrop", scene, [0.0])
-            p.theme.show(p.tiles[i].film.s.state, mut canvas)
-        } else {
-            canvas.framing(place, yada.canvas.Globals { dark: dark, time: ft.to_f32() })
-            canvas.layer("canvas_backdrop", scene, [0.0])
-            if !p.theme.draw_config(yada.config.demo(place.l, place.h, ft, dark), mut canvas) {
-                let s = "Pas encore dessinée pour ${p.theme.name()}"
-                let f = typeface(15.0, 560.0)
-                canvas.text(s, std.f32.round((place.l - yada.canvas.measure(s, f)) * 0.5), std.f32.round(place.h * 0.86), f, ink)
-            }
-        }
+        p.tiles[i].film.go(ft)
+        canvas.framing(place, p.tiles[i].film.s.state.globals(p.theme.cadence()))
+        canvas.layer("canvas_backdrop", scene, [0.0])
+        p.theme.show(p.tiles[i].film.s.state, mut canvas)
         canvas.without_frame()
     }
     // The header stays in place while scrolling.

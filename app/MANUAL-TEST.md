@@ -22,6 +22,11 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 | 10 | Finder in front, Cmd+D, a sentence, "valide" | "Texte copié"; Cmd+V pastes the sentence |
 | 11 | Repeat 7 in your browser and in an Electron app | The text lands at the cursor |
 | 12 | Open the menu, click a recent dictation | It is copied |
+| 13 | Menu, "Réglages…", Enter, hold Ctrl+Option+D, release | The keys show up as you hold them, then "C'est retenu" |
+| 14 | Ctrl+Option+D, a sentence, "valide" | The settings close, the sentence lands in the app you were in. Cmd+D does nothing any more |
+| 15 | Quit, relaunch, Ctrl+Option+D | It dictates: the choice was kept |
+| 16 | "Réglages…", Enter, Cmd+C | Refused, with the reason; it still waits. Escape keeps the shortcut in place |
+| 17 | ⌫, then Escape | Back to Cmd+D |
 
 Cmd+V is sent with the physical V key: right on AZERTY and QWERTY, wrong on Dvorak and Bépo.
 

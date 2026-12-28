@@ -53,6 +53,8 @@ pub layer Real: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
         Native.menu(compose_menu(m, o))
     }
     fn shortcut(combination: str) -> str { lay(combination) }
+    fn label(combination: str) -> str { label(combination) }
+    fn capture(is_active: bool) { yada.bridge.Panel.capture(if is_active { 1 } else { 0 }) }
 }
 
 priv fn recover() -> std.sync.Shared<std.sync.Mutex<Recents>> needs { Native, std.sys.Fs } { std.sync.Shared.new_mutex<Recents>(load_recents(data())) }
@@ -75,7 +77,13 @@ priv fn data() -> str needs { Native } {
 
 priv fn lay(combination: str) -> str needs { yada.bridge.Panel } {
     let e = yada.bridge.Panel.shortcut(combination)
-    if e == 0 { "" } else if e == 1 { "Raccourci illisible : $combination" } else { "Raccourci $combination déjà pris ($e)" }
+    if e == 0 { "" } else if e == 1 { "Raccourci illisible : $combination" } else { "${label(combination)} est déjà pris par une autre app." }
+}
+
+priv fn label(combination: str) -> str needs { yada.bridge.Panel } {
+    let o: Vec<u8> = Vec.filled<u8>(128, 0)
+    let n = yada.bridge.Panel.shortcut_label(combination, mut o.items.slice_mut(0, 128))
+    std.text.from_utf8_slice(o.view_of()[0..n]) catch { Malformed { .. } => "" }
 }
 
 priv fn next() -> Option<yada.contracts.SystemEvt> needs { yada.bridge.Panel, yada.bridge.Thread } {
@@ -87,6 +95,7 @@ priv fn next() -> Option<yada.contracts.SystemEvt> needs { yada.bridge.Panel, ya
     if category == 2 { return .Some(.Toggle) }
     if category == 3 { return .Some(.MicResponds { p: permission(n[0]) }) }
     if category == 4 { return .Some(.Pasted { error: if n[0] == 1 { "" } else { text } }) }
+    if category == 5 { return .Some(.Captured { combination: text, whole: n[0] == 1 }) }
     if from_menu(text) is .Some(e) { return .Some(e.clone()) }
     yada.bridge.log("menu: unknown id \"$text\"")
     next()
@@ -97,6 +106,7 @@ priv fn from_menu(text: str) -> Option<yada.contracts.SystemEvt> {
     if text == "toggle" { return .Some(.Toggle) }
     if text == "cancel" { return .Some(.CancelDictation) }
     if text == "permissions" { return .Some(.ShowPermissions) }
+    if text == "settings" { return .Some(.ShowSettings) }
     if text == "accessibility" { return .Some(.RequestAccessibility) }
     if text == "quit" { return .Some(.Quit) }
     if text.starts_with("theme:") { return .Some(.ChooseTheme { id: text[6..text.len()].clone() }) }

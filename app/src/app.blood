@@ -20,6 +20,8 @@ pub enum Exhibit { Overlay }
 pub struct Options {
     pub theme: yada.themes.Theme
     pub shortcut: str
+    /// Where the settings window keeps its choices; empty: nowhere.
+    pub preferences: str = ""
     /// Force the appearance; `.None` follows macOS.
     pub dark: Option<bool>
     /// Loop over the scenarios.
@@ -49,6 +51,10 @@ pub struct Options {
 
 /// What the window sees.
 struct LiveOne {
+    /// The shortcut in place, and what the settings window has stored.
+    shortcut: str
+    preferences: yada.preferences.Preferences
+    preferences_path: str
     session: yada.session.Session
     theme: yada.themes.Theme
     entries: Vec<Msg>
@@ -136,7 +142,7 @@ priv fn process(mut v: LiveOne, m: Msg, r: yada.session.Setting, t: f64) needs {
 }
 
 /// Carries out the state machine's orders.
-priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yada.contracts.EngineCmd>, t: f64) needs { yada.contracts.System, yada.bridge.Panel, yada.bridge.Thread, yada.system.Native } {
+priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yada.contracts.EngineCmd>, t: f64) needs { yada.contracts.System, yada.bridge.Panel, yada.bridge.Thread, yada.system.Native, std.sys.Fs } {
     for o in v.session.take() {
         match o {
             // The demo does its own dictating: the fake engine would recite its text over the demo's.
@@ -169,16 +175,34 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
             .Escape { is_active } => yada.system.Native.escape(if is_active { 1 } else { 0 })
             .RequestMic => yada.contracts.System.request_mic()
             .RequestAccessibility => yada.contracts.System.request_accessibility()
+            .Capture { .. } | .SetShortcut { .. } if demo => {}
+            .Capture { is_active } => {
+                yada.contracts.System.capture(is_active)
+                if !is_active { let _ = yada.contracts.System.shortcut(v.shortcut) }
+            }
+            .SetShortcut { combination } => {
+                let error = yada.contracts.System.shortcut(combination)
+                if error.is_empty() {
+                    v.shortcut = combination.clone()
+                    v.preferences.shortcut = if combination == yada.shortcut.FALLBACK { "" } else { combination.clone() }
+                    yada.preferences.store(v.preferences_path, v.preferences) catch { std.sys.IoError { .. } => {
+                        yada.bridge.log("settings: write failed")
+                        error = "Ça marche, mais je n'ai pas pu l'enregistrer : il sera oublié en quittant Yada."
+                    } }
+                } else { let _ = yada.contracts.System.shortcut(v.shortcut) }
+                yada.bridge.log("settings: shortcut ${v.shortcut}")
+                v.session.shortcut_set(yada.contracts.System.label(v.shortcut), error, t)
+            }
         }
     }
 }
 
-priv fn menu_state(v: LiveOne, shortcut: str) -> yada.contracts.MenuState {
+priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
     let themes: Vec<(str, str)> = []
     for th in yada.themes.selectable() { themes.push((th.id(), th.name())) }
     yada.contracts.MenuState {
         phase: v.session.state.phase
-        shortcut: shortcut.clone()
+        shortcut: v.session.shortcut.clone()
         models: v.session.models
         models_detail: v.session.models_detail.clone()
         mic: v.session.mic
@@ -194,7 +218,7 @@ priv fn menu_state(v: LiveOne, shortcut: str) -> yada.contracts.MenuState {
 priv fn prepare(th: yada.themes.Theme, host: u64, e: yada.contracts.Screen, mut canvas: yada.canvas.Canvas) needs { yada.canvas.Native, yada.bridge.Thread } {
     let start = yada.bridge.Thread.now()
     yada.canvas.Native.prepare(th.id())
-    for name in ["loading", "dictation", "editing", "sending", "copied", "error", "permissions", "permissions-granted"] {
+    for name in ["loading", "dictation", "editing", "sending", "copied", "error", "permissions", "permissions-granted", "settings"] {
         if yada.scenes.scene(name) is .Some(sc) {
             let s = yada.scenes.replay(sc, th, e.l, e.h, false, sc.a)
             th.paint(s.state, mut canvas)
@@ -209,6 +233,9 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
     let r = if o.offscreen { ui.app.Runner.open_headless<Exhibit, Msg>() } else { ui.app.Runner.open<Exhibit, Msg>() }
     r.set_quit_policy(.Explicit)
     let v = LiveOne {
+        shortcut: o.shortcut.clone()
+        preferences: yada.preferences.load(o.preferences)
+        preferences_path: o.preferences.clone()
         session: yada.session.Session.new()
         theme: o.theme
         entries: []
@@ -221,6 +248,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
         birth: true
         headless: !o.trial.is_empty()
     }
+    v.session.shortcut = yada.contracts.System.label(o.shortcut)
     v.session.mic = yada.contracts.System.mic()
     v.session.accessibility = yada.contracts.System.accessibility()
     let canvas = yada.canvas.Canvas.new(v.screen.l, v.screen.h)
@@ -317,10 +345,13 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 }
                 .CopyRecent { i } => if yada.contracts.System.last(i) is .Some(s) { let _ = yada.contracts.System.copy(s) }
                 .ShowPermissions => v.session.show_permissions(t)
+                .ShowSettings => v.session.show_settings(t)
+                .Captured { combination, whole } => v.session.captured(combination, yada.contracts.System.label(combination), whole, t)
                 .RequestAccessibility => yada.contracts.System.request_accessibility()
                 .Quit => { quit = true }
             }
         }
+        if v.session.state.settings.capturing && !o.demo && yada.bridge.Panel.has_keyboard(host) == 0 { v.session.capture_lost(t) }
         while evts.try_recv() is .Ok(e) {
             v.session.engine(e, t)
             outlet.engine(e, v.session.preview_ready)
@@ -337,7 +368,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
         yada.outlet.serve(mut outlet, v.session.state.phase is .Listening | .Dictation | .Finalizing, engine, t)
         if t < v.keyboard_until && yada.bridge.Panel.keyboard(host, 1) != 0 { v.keyboard_until = 0.0 }
 
-        let wanted = menu_state(v, o.shortcut)
+        let wanted = menu_state(v)
         if wanted != menu && !o.offscreen {
             yada.contracts.System.menu(wanted)
             menu = move wanted
@@ -380,6 +411,10 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
 /// The mouse is only captured where the theme says so.
 priv fn publish_zones(v: LiveOne, host: u64) needs { yada.canvas.Native, yada.bridge.Panel } {
     let r = v.theme.setting(v.session.state)
-    let z = if v.session.state.view is .Permissions { r.permissions_zones.card } else { r.zones.panel }
+    let z = match v.session.state.view {
+        .Permissions => r.permissions_zones.card
+        .Settings => r.settings_card
+        _ => r.zones.panel
+    }
     if z.l > 0.0 { yada.bridge.Panel.zones(host, [z.x, z.y, z.l, z.h]) } else { yada.bridge.Panel.zones(host, []) }
 }

@@ -1,6 +1,5 @@
-// Log, messages to the UI loop, panel keyboard and mouse, screens, global shortcut.
+// Log, messages to the UI loop, panel keyboard and mouse, screens.
 #import <AppKit/AppKit.h>
-#import <Carbon/Carbon.h>
 #include <fcntl.h>
 #include <time.h>
 #include "bridge.h"
@@ -156,54 +155,16 @@ void yp_screen(float x, float y, float *o, size_t n) {
     }
 }
 
-// ---- Global shortcut ---------------------------------------------------------------------
-static OSStatus shortcut_pressed(EventHandlerCallRef h, EventRef e, void *c) {
-    EventHotKeyID id;
-    if (GetEventParameter(e, kEventParamDirectObject, typeEventHotKeyID, NULL, sizeof id, NULL, &id) || id.signature != 'YaBl') return eventNotHandledErr;
-    yp_event(YP_SHORTCUT, 0, "");
-    return noErr;
-}
-// "cmd+shift+d". 0 = set; otherwise the Carbon error code (-9878: already taken), 1 = unreadable.
-int32_t yp_shortcut(const uint8_t *p, size_t n) {
-    @autoreleasepool {
-        static EventHotKeyRef ref;
-        static EventHandlerRef placer;
-        static const char *keys = "asdfhgzxcv\0bqweryt";      // codes 0 to 17 (ANSI keyboard)
-        UInt32 mods = 0, code = UINT32_MAX;
-        for (NSString *m in [to_string(p, n).lowercaseString componentsSeparatedByString:@"+"]) {
-            if ([m isEqualToString:@"cmd"]) mods |= cmdKey;
-            else if ([m isEqualToString:@"shift"] || [m isEqualToString:@"maj"]) mods |= shiftKey;
-            else if ([m isEqualToString:@"alt"] || [m isEqualToString:@"option"]) mods |= optionKey;
-            else if ([m isEqualToString:@"ctrl"]) mods |= controlKey;
-            else if ([m isEqualToString:@"space"] || [m isEqualToString:@"espace"]) code = kVK_Space;
-            else if (m.length == 1) for (UInt32 i = 0; i < 18; i++) if (keys[i] && keys[i] == [m characterAtIndex:0]) code = i;
-        }
-        if (code == UINT32_MAX) return 1;
-        if (!placer) {
-            EventTypeSpec t = {kEventClassKeyboard, kEventHotKeyPressed};
-            InstallEventHandler(GetApplicationEventTarget(), shortcut_pressed, 1, &t, NULL, &placer);
-        }
-        if (ref) { UnregisterEventHotKey(ref); ref = NULL; }
-        return RegisterEventHotKey(code, mods, (EventHotKeyID){'YaBl', 1}, GetApplicationEventTarget(), 0, &ref);
-    }
-}
-// Proof: the Carbon event the system would send, posted to our app only.
-void yp_shortcut_simulate(void) {
-    EventRef e;
-    EventHotKeyID id = {'YaBl', 1};
-    if (CreateEvent(NULL, kEventClassKeyboard, kEventHotKeyPressed, GetCurrentEventTime(), kEventAttributeNone, &e)) return;
-    SetEventParameter(e, kEventParamDirectObject, typeEventHotKeyID, sizeof id, &id);
-    SendEventToEventTarget(e, GetApplicationEventTarget());
-    ReleaseEvent(e);
-}
+// ---- Trials and clipboard ----------------------------------------------------------------
 // Proof: a keystroke placed in our own app's queue (never the system's). Blood reads keys from
 // that queue: `sendEvent:` would hide them from it.
-void yp_simulated_keystroke(uint64_t host, const uint8_t *p, size_t n, uint32_t code) {
+// `mods`: NSEventModifierFlags.
+void yp_simulated_keystroke(uint64_t host, const uint8_t *p, size_t n, uint32_t code, uint64_t mods) {
     @autoreleasepool {
         NSWindow *w = panel(host);
         NSString *s = to_string(p, n);
         for (int bottom = 1; bottom >= 0; bottom--)
-            [NSApp postEvent:[NSEvent keyEventWithType:bottom ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint modifierFlags:0 timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:code] atStart:NO];
+            [NSApp postEvent:[NSEvent keyEventWithType:bottom ? NSEventTypeKeyDown : NSEventTypeKeyUp location:NSZeroPoint modifierFlags:mods timestamp:NSProcessInfo.processInfo.systemUptime windowNumber:w.windowNumber context:nil characters:s charactersIgnoringModifiers:s isARepeat:NO keyCode:code] atStart:NO];
     }
 }
 
