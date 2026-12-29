@@ -336,7 +336,7 @@ pub fn Session.advance(mut s: Session, t: f64, r: Setting) needs { yada.canvas.N
         let now = if s.state.settings.capturing { TYPE_IT.clone() } else { s.shortcut.clone() }
         s.state.settings.write(SHORTCUT, now, t)
     }
-    if s.state.view is .Settings { if s.state.settings.closed_at is .Some(f) { if t - f > 0.25 { s.close(t) } } }
+    if s.state.view is .Settings { if s.state.settings.closed_at is .Some(f) { if (t - f).to_f32() > r.cadence.settings_out { s.close(t) } } }
     s.tell(t)
 }
 
@@ -627,7 +627,7 @@ priv fn Session.show_input(mut s: Session, t: f64) {
 }
 
 pub fn Session.show_settings(mut s: Session, t: f64) {
-    if !(s.state.phase is .Idle) || s.state.view is .Settings { return }
+    if !(s.state.phase is .Idle) || s.state.view is .Settings && s.state.settings.closed_at.is_none() { return }
     let look: u64 = match s.appearance {
         .System => 0
         .Light => 1
@@ -712,7 +712,7 @@ priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f6
     let options = s.state.settings.lines[i].options.len()
     let chosen = s.state.settings.lines[i].chosen
     match key {
-        .Escape => { s.state.settings.closed_at = .Some(t) }
+        .Escape => s.leave_settings(t)
         .Up => if i > 0 { s.focus_on(i - 1, t) }
         .Down => if i + 1 < n { s.focus_on(i + 1, t) }
         .Tab => s.focus_on(if mods.shift { (i + n - 1) % n } else { (i + 1) % n }, t)
@@ -723,11 +723,17 @@ priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f6
     }
 }
 
+/// The window leaves in its own time; the keyboard goes back to the other app at once.
+priv fn Session.leave_settings(mut s: Session, t: f64) {
+    s.state.settings.closed_at = .Some(t)
+    s.sort_out(.Keyboard { is_active: false })
+}
+
 priv fn Session.settings_click(mut s: Session, x: f32, y: f32, z: yada.contracts.SettingsZones, t: f64) {
     if s.state.settings.closed_at.is_some() || !z.card.holds(x, y) { return }
     if z.close.holds(x, y) {
         s.give_up(t)
-        s.state.settings.closed_at = .Some(t)
+        s.leave_settings(t)
         return
     }
     // Another app may have taken the keyboard since.

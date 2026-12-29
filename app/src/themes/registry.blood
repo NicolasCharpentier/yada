@@ -81,7 +81,7 @@ pub fn Theme.draw_permissions(th: Theme, e: yada.state.State, mut t: yada.canvas
 pub fn Theme.draw_settings(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
     match th {
         .Base => yada.themes.base.draw_settings(e, mut t)
-        .Gallium | .Reflet => yada.themes.gallium.settings.draw(e, mut t)
+        .Gallium | .Reflet => yada.themes.gallium.settings.draw(e, th, mut t)
     }
 }
 
@@ -129,6 +129,16 @@ pub fn Theme.icon(th: Theme, x: f32, y: f32, size: f32, k: f32, time: f32, night
     }
 }
 
+/// The settings window leaves, `u` seconds after "Fermer": places the `group` it was drawn in, then what stands
+/// for the theme in (`x`, `y`). `visible`: opacity of the whole; `time`: the one `icon` had.
+pub fn Theme.leave(th: Theme, u: f32, group: yada.canvas.Rect, card: yada.canvas.Rect, x: f32, y: f32, size: f32, time: f32, visible: f32, night: f32, mut t: yada.canvas.Canvas) {
+    match th {
+        .Base => t.finish_group(visible)
+        .Gallium => yada.themes.gallium.leave(u, group, card, x, y, size, time, visible, night, mut t)
+        .Reflet => yada.themes.reflet.leave(u, group, card, x, y, size, time, visible, night, mut t)
+    }
+}
+
 /// How much its red light shows in the edge of the panel above it, 0 to 1.
 pub fn Theme.glow(th: Theme) -> f32 { if th is .Reflet { yada.themes.reflet.GLOW } else { 0.0 } }
 
@@ -154,7 +164,7 @@ pub fn Theme.show(th: Theme, e: yada.state.State, mut t: yada.canvas.Canvas) nee
             // A trial, over the setup page; or a dictation started while it was withdrawing.
             if e.permissions.trial { th.draw_permissions(e, mut t) }
             if e.permissions.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_permissions(e, mut t) } }
-            if e.settings.closed_at is .Some(f) { if e.t - f < 0.25 { th.draw_settings(e, mut t) } }
+            if e.settings.hurried_at is .Some(f) { if e.t - f < 0.25 { th.draw_settings(e, mut t) } }
             th.draw(e, mut t)
         }
         .Permissions => th.draw_permissions(e, mut t)

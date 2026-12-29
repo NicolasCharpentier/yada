@@ -35,3 +35,18 @@ CANVAS(shot) {
     o = on(o, color(tint(0xFF3828), halo * p[9]));
     return on(color(tint(0xFFD6CC), p[9] * edge(e - 1.7, g)), o);
 }
+
+// The settings window burnt away by the ray, which turns around the light: whole ahead of it, glowing for a
+// moment behind it.
+// Parameters: 0 how much is gone, 1 angle of the ray, 2-3 light in the group, 4 how much the ray bites.
+CANVAS(burn) {
+    float4 c = tex.sample(linzero, in.uvtex);
+    float2 o = in.pos - float2(p[2], p[3]);
+    float angle = atan2(-o.y, o.x);
+    // Below the light, on the left, the angle goes on past the half turn.
+    if (angle < -1.5708) angle += 6.28318;
+    float behind = angle - p[1], ahead = edge(behind * length(o), g);
+    float trail = saturate(1.0 - behind / 0.35);
+    float4 ember = float4(mix(c.rgb, tint(0xFF3A28) * c.a, 0.8), c.a) * trail * trail * 0.8;
+    return mix(c, mix(ember, c, ahead), p[4]) * (1.0 - p[0]);
+}

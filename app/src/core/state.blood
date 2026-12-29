@@ -65,6 +65,15 @@ pub struct Settings {
     pub capture: yada.curves.Spring = yada.curves.Spring {}
     pub opened_at: f64 = 0.0
     pub closed_at: Option<f64> = .None
+    /// A dictation started: the window goes away at once, wherever its closing was.
+    pub hurried_at: Option<f64> = .None
+}
+
+/// Seconds since the window started its own way out; negative if it is not leaving, or only making room.
+pub fn Settings.leaving(s: Settings, t: f64) -> f32 {
+    let f = s.closed_at ?? t + 1.0
+    if s.hurried_at is .Some(h) { if h <= f { return -1.0 } }
+    (t - f).to_f32()
 }
 
 /// A setting: a free value, or a choice among `options`.
@@ -549,7 +558,10 @@ pub fn State.start(mut e: State, prefix: str, t: f64) {
     let resume = !prefix.trim().is_empty()
     // The setup page, if it was open, withdraws under the drop, unless the dictation is for its field.
     if e.view is .Permissions && e.permissions.closed_at.is_none() && !e.permissions.trial { e.permissions.closed_at = .Some(t) }
-    if e.view is .Settings && e.settings.closed_at.is_none() { e.settings.closed_at = .Some(t) }
+    if e.view is .Settings {
+        if e.settings.closed_at.is_none() { e.settings.closed_at = .Some(t) }
+        e.settings.hurried_at = .Some(t)
+    }
     e.view = .Dictation
     e.enter(if resume { yada.contracts.Phase.Dictation } else { yada.contracts.Phase.Listening }, t)
     // Resume without edits: the words are already there, in place, and finish their gestures.

@@ -138,6 +138,10 @@ to close; a click does the same. Four settings for now: the shortcut, the microp
 appearance (like macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
 (`src/core/preferences.blood`); an empty value means "the default".
 
+Closed, the window leaves the way its theme wants (`leave`, for `Cadence.settings_out` seconds): Gallium's drop
+swallows it, Reflet's light burns it away. The keyboard and the clicks go back to the other app at once, and a
+dictation does not wait for it.
+
 Behavior and drawing are apart: `Session` fills `State.settings` (lines, values or options), and a theme only draws
 that and says where things are (`settings_zones`). To add a setting: a field in `Preferences`, a line in `Session.show_settings` and what it does in `Session.choose`, an `Order` that `app.blood`
 carries out. Themes have nothing to change.
@@ -169,6 +173,7 @@ pub fn permissions_zones(e) -> yada.contracts.PermissionsZones
 pub fn draw_settings(e, mut t)                                  // the settings window
 pub fn settings_zones(e) -> yada.contracts.SettingsZones        // what can be clicked in it
 pub fn icon(x, y, size, k, time, night, mut t)                  // what stands for it in the settings
+pub fn leave(u, group, card, x, y, …, mut t)                    // how the settings close, `u` seconds in
 pub fn interface(e, mut v: ui.View<yada.Msg>)                   // Blood widgets, optional
 ```
 

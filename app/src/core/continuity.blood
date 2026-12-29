@@ -26,15 +26,18 @@ priv fn opacity(t: yada.canvas.Trace) -> f32 {
 }
 
 /// What matters in a theme's body: parameter index and threshold. A new theme adds its own here.
-priv struct Magnitude { i: u64, threshold: f32 }
+priv struct Magnitude { i: u64, threshold: f32, veiled: bool = false }
 
 priv fn g(i: u64, threshold: f32) -> Magnitude { Magnitude { i: i, threshold: threshold } }
 
+/// An opacity: what counts is what is left of it through its group.
+priv fn veiled(i: u64) -> Magnitude { Magnitude { i: i, threshold: TINT, veiled: true } }
+
 priv fn magnitudes(name: str) -> Vec<Magnitude> {
-    if name == "gallium.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(4, TINT), g(5, TINT), g(6, TINT), g(7, TINT), g(9, 0.15), g(13, 0.1), g(14, 0.1), g(18, TINT)] }
-    if name == "reflet.lamp" { return [g(2, PLACE), g(3, TINT), g(4, 0.3), g(5, TINT)] }
+    if name == "gallium.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(4, TINT), g(5, TINT), veiled(6), g(7, TINT), g(9, 0.15), g(13, 0.1), g(14, 0.1), g(18, TINT)] }
+    if name == "reflet.lamp" { return [g(2, PLACE), g(3, TINT), g(4, 0.3), veiled(5)] }
     if name == "reflet.shot" { return [g(8, TINT), g(9, TINT)] }
-    if name == "base.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), g(5, TINT)] }
+    if name == "base.body" { return [g(0, PLACE), g(1, PLACE), g(2, PLACE), g(3, PLACE), veiled(5)] }
     []
 }
 
@@ -86,7 +89,7 @@ priv fn follow(a: Vec<yada.canvas.Trace>, b: Vec<yada.canvas.Trace>, mut e: Gap)
                 if r.name != q.name { continue }
                 let d = Gap {}
                 for w in tracked {
-                    let v = std.f32.abs(q.p[w.i] - r.p[w.i]) / w.threshold
+                    let v = std.f32.abs(q.p[w.i] * (if w.veiled { q.veil } else { 1.0 }) - r.p[w.i] * (if w.veiled { r.veil } else { 1.0 })) / w.threshold
                     if v > d.v { d.note(v, "${q.name}, parameter ${w.i}: ${q.p[w.i]} and ${r.p[w.i]}") }
                 }
                 d.note(std.f32.abs(material(q) - material(r)) / TINT, "${q.name}, opacity")

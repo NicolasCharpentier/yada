@@ -476,7 +476,8 @@ priv fn publish_zones(v: LiveOne, host: u64) needs { yada.canvas.Native, yada.br
     let r = v.theme.setting(v.session.state)
     let z = match v.session.state.view {
         .Permissions => r.permissions_zones.card
-        .Settings => r.settings_zones.card
+        // Leaving, it lets the clicks through.
+        .Settings => if v.session.state.settings.closed_at.is_some() { yada.canvas.Rect {} } else { r.settings_zones.card }
         _ => r.zones.panel
     }
     // During a trial, a click on the page must not reach the app behind it.

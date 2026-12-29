@@ -226,6 +226,8 @@ pub struct Cadence {
     pub sending: f32 = 0.66
     pub copied: f32 = 1.0
     pub cancellation: f32 = 0.18
+    /// The settings window leaving, when it is closed. A dictation does not wait for it.
+    pub settings_out: f32 = 0.25
     /// The permissions screen is animated continuously (costs about 18% of a core while it is open).
     /// Otherwise: for a second and a half after opening or an answer, then on mouse and keyboard input
     /// and four times per second.

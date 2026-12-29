@@ -34,6 +34,7 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 | 19 | "Réglages…", ↓, then ← → with a second microphone plugged in (AirPods, headset). Escape, dictate into it | It is in the list by its name, and it is the one that listens |
 | 20 | Unplug it, "Réglages…", dictate; plug it back, dictate | "(débranché)" next to its name, and the default microphone listens; then it is used again |
 | 21 | "Réglages…", ↓ to "Thème", → until the red light, then Cmd+D and a sentence; quit and relaunch | The drop under the panel turns into the light at once. The dictation has the light and its shot, after a relaunch too |
+| 21b | "Réglages…", Escape, and type at once in the app behind; again with the other theme; again with Cmd+D right after Escape | The drop swallows the window, or the light burns it away. No key is lost. The dictation starts without waiting |
 
 Cmd+V is sent with the physical V key: right on AZERTY and QWERTY, wrong on Dvorak and Bépo.
 

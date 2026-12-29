@@ -177,8 +177,39 @@ test "settings: everything also works with a click, in every theme" {
         s.mouse(.Moved, z.lines[SHORTCUT].x + 5.0, z.lines[SHORTCUT].y + 5.0, 0, false, yada.themes.Theme.Gallium.setting(s.state), 2.6)
         assert s.state.settings.focus == APPEARANCE && s.take().is_empty()
         click(mut s, z.close, 3.0)
-        s.advance(3.3, yada.themes.Theme.Gallium.setting(s.state))
+        s.advance(3.8, yada.themes.Theme.Gallium.setting(s.state))
         assert s.state.view is .Nothing
+    }
+}
+
+test "settings: closed, the keyboard goes back at once and the window leaves in its own time" {
+    provide { yada.canvas.Native } {
+        for th in yada.themes.all() {
+            let s = opened()
+            s.key(.Escape, ui.Mods {}, th.setting(s.state), 2.0)
+            assert s.take() == [Order.Keyboard { is_active: false }]
+            let out = th.cadence().settings_out.to_f64()
+            s.advance(2.0 + out - 0.02, th.setting(s.state))
+            assert s.state.view is .Settings
+            // Leaving, it hears nothing any more.
+            s.key(.Right, ui.Mods {}, th.setting(s.state), 2.1)
+            assert s.take().is_empty()
+            s.advance(2.0 + out + 0.02, th.setting(s.state))
+            assert s.state.view is .Nothing
+        }
+        // Asked for again while it leaves: it is back.
+        let s = opened()
+        press(mut s, .Escape, 2.0)
+        s.show_settings(2.1)
+        assert s.state.settings.closed_at.is_none() && s.take().contains(Order.Keyboard { is_active: true })
+        // A dictation does not wait for it.
+        press(mut s, .Escape, 2.5)
+        assert s.state.settings.leaving(2.6) > 0.0
+        s.toggle(2.6)
+        assert s.state.view is .Dictation && s.state.settings.hurried_at == .Some(2.6)
+        let s = opened()
+        s.toggle(2.0)
+        assert s.state.settings.leaving(2.1) < 0.0
     }
 }
 

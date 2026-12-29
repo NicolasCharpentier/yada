@@ -43,13 +43,13 @@ pub struct Scene {
 const SENTENCE: str = "Ajoute un test pour le cas où le fichier est vide, puis relance le benchmark et vérifie les résultats."
 
 pub fn names() -> Vec<str> {
-    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-offline", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-theme", "settings-appearance"]
+    ["listening", "loading", "dictation", "long-dictation", "finalizing", "editing", "editing-selection", "long-editing", "resume", "sending", "direct-send", "copied", "cancellation", "error", "long-error", "permissions", "permissions-denied", "permissions-accessibility", "permissions-waiting", "permissions-models", "permissions-download", "permissions-offline", "permissions-granted", "permissions-trial", "permissions-tried", "settings", "settings-capture", "settings-refused", "settings-changed", "settings-mic", "settings-theme", "settings-appearance", "settings-closing"]
 }
 
 /// Gestures that interrupt one another: they serve the continuity check (`continuity_tests.blood`,
 /// `--continuity`) and can be captured by name, but are not part of "all".
 pub fn proofs() -> Vec<str> {
-    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "settings-keyboard", "first-launch", "demo"]
+    ["corrections", "settled-correction", "loading-speech", "error-resume", "loading-cancellation", "listening-cancellation", "early-cancellation", "finalizing-cancellation", "quick-resume", "quick-send", "quick-validate", "newline", "editing-lines", "permissions-keyboard", "settings-keyboard", "settings-closing-dictation", "settings-reopened", "first-launch", "demo"]
 }
 
 /// The scenes of a comma-separated list, where "all" and "proofs" stand for their lists.
@@ -197,6 +197,20 @@ priv fn proof(name: str, mut v: Vec<Step>) -> f64 {
         key(mut v, 1.4, .Tab)
         key(mut v, 1.9, .Escape)
         return 2.5
+    }
+    if name == "settings-closing-dictation" {
+        // A dictation while the window is leaving.
+        step(mut v, 0.0, .Settings)
+        key(mut v, 0.8, .Escape)
+        step(mut v, 1.0, .Toggle)
+        return 2.0
+    }
+    if name == "settings-reopened" {
+        step(mut v, 0.0, .Settings)
+        key(mut v, 0.8, .Escape)
+        step(mut v, 1.9, .Settings)
+        key(mut v, 1.95, .Escape)
+        return 3.0
     }
     if name == "settings-keyboard" {
         // Keys that follow one another faster than the fades, then a dictation over the window.
@@ -418,6 +432,11 @@ pub fn scene(name: str) -> Option<Scene> {
         step(mut v, 0.0, .Settings)
         a = 1.0
         duration = 1.5
+    } else if name == "settings-closing" {
+        step(mut v, 0.0, .Settings)
+        key(mut v, 0.8, .Escape)
+        a = 1.02
+        duration = 2.0
     } else if name == "settings-appearance" || name == "settings-mic" || name == "settings-theme" {
         step(mut v, 0.0, .Settings)
         key(mut v, 0.8, .Down)

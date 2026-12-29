@@ -39,7 +39,7 @@ pub fn layout() -> yada.contracts.Layout {
 }
 
 pub fn cadence() -> yada.contracts.Cadence {
-    yada.contracts.Cadence { impact: IMPACT / SEND_SPEED, sending: (IMPACT + FADE) / SEND_SPEED, copied: COPIED / SEND_SPEED, cancellation: 0.045 }
+    yada.contracts.Cadence { impact: IMPACT / SEND_SPEED, sending: (IMPACT + FADE) / SEND_SPEED, copied: COPIED / SEND_SPEED, cancellation: 0.045, settings_out: SETTINGS_OUT }
 }
 
 // ---- The metal --------------------------------------------------------------------------------
@@ -371,6 +371,24 @@ pub fn zones_of(e: yada.state.State, g: Gesture) -> yada.contracts.Zones needs {
 pub fn draw_permissions(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } { yada.themes.gallium.permissions.draw(e, mut t) }
 
 pub fn permissions_zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yada.canvas.Native } { yada.themes.gallium.permissions.zones(e) }
+
+/// The settings leaving: the drop has swallowed the panel, then it is gone.
+const SWALLOWED: f32 = 0.4
+pub const SETTINGS_OUT: f32 = 0.68
+
+/// The drop sucks the panel in from below, as a funnel of metal that melts on the way; it swells, bounces and
+/// withdraws.
+pub fn leave(u: f32, group: yada.canvas.Rect, card: yada.canvas.Rect, x: f32, y: f32, size: f32, time: f32, visible: f32, night: f32, mut t: yada.canvas.Canvas) {
+    let k = yada.curves.sat(u / SWALLOWED)
+    // The last bit is inside the drop.
+    let gone = yada.curves.gentle(0.9, 1.0, k)
+    t.finish_group_with("gallium.swallow", [1.0 - visible * (1.0 - gone), k, x - group.x, y - group.y, card.x - group.x, card.y - group.y, card.l, card.h, u])
+    let full = yada.curves.gentle(0.16, SWALLOWED, u)
+    let after = std.f32.max(u - SWALLOWED, 0.0)
+    let r = size * (1.0 + 0.5 * full) * (1.0 + 0.22 * std.f32.sin(after * 26.0) * std.f32.exp(-9.0 * after)) * (1.0 - yada.curves.gentle(0.13, 0.27, after))
+    let stir = 0.9 * yada.curves.gentle(0.02, 0.2, u) * (1.0 - yada.curves.gentle(SWALLOWED, 0.6, u))
+    yada.themes.gallium.settings.body(mut t, x, y, r, r * 0.91, 0.0, time + 1.6 * u, night, visible * yada.curves.sat(r / 3.0), 0.0, stir)
+}
 
 /// The drop.
 pub fn icon(x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {

@@ -20,7 +20,7 @@ const COPIED: f32 = 1.06
 
 pub fn layout() -> yada.contracts.Layout { yada.themes.gallium.layout() }
 
-pub fn cadence() -> yada.contracts.Cadence { yada.contracts.Cadence { impact: TOUCHES, sending: SENDING, copied: COPIED, cancellation: 0.045 } }
+pub fn cadence() -> yada.contracts.Cadence { yada.contracts.Cadence { impact: TOUCHES, sending: SENDING, copied: COPIED, cancellation: 0.045, settings_out: SETTINGS_OUT } }
 
 /// The folders whose shaders this theme draws with.
 pub fn shaders() -> Vec<str> { ["reflet", "gallium"] }
@@ -132,6 +132,34 @@ pub const GLOW: f32 = 0.62
 /// The light, on.
 pub fn icon(x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {
     light(Lamp { x: x, y: y, r: (4.0 + 0.2 * size) * (0.6 + 0.4 * k), lit: 1.0, halo: 0.9 + 0.3 * std.f32.sin(2.0 * time), alpha: k }, mut t)
+}
+
+/// The settings leaving: the ray sweeps from `SWEEPS` to `SWEPT`, then the light goes out.
+const SWEEPS: f32 = 0.07
+const SWEPT: f32 = 0.43
+pub const SETTINGS_OUT: f32 = 0.6
+
+/// The light fires a ray that sweeps the panel from left to right and burns it away.
+pub fn leave(u: f32, group: yada.canvas.Rect, card: yada.canvas.Rect, x: f32, y: f32, size: f32, time: f32, visible: f32, night: f32, mut t: yada.canvas.Canvas) {
+    // From one side to the other, a little above the horizontal; faster in the middle, where there is more to see.
+    let k = yada.curves.lerp(yada.curves.sat((u - SWEEPS) / (SWEPT - SWEEPS)), yada.curves.gentle(SWEEPS, SWEPT, u), 0.6)
+    let angle = yada.curves.lerp(3.0716, 0.07, k)
+    // What still glows behind the ray goes out with it.
+    let gone = yada.curves.gentle(SWEPT, SWEPT + 0.07, u)
+    t.finish_group_with("reflet.burn", [1.0 - visible * (1.0 - gone), angle, x - group.x, y - group.y, yada.curves.gentle(SWEEPS - 0.03, SWEEPS + 0.03, u)])
+    let ray = visible * yada.curves.gentle(0.02, SWEEPS, u) * (1.0 - gone)
+    let c = std.f32.cos(angle)
+    let s = std.f32.sin(angle)
+    // Up to the far edge of the panel.
+    let far = (std.f32.min(card.l * 0.5 / std.f32.max(std.f32.abs(c), 0.001), (y - card.y) / std.f32.max(s, 0.001)) + 4.0) * yada.curves.gentle(0.02, SWEEPS, u)
+    if ray > 0.0 {
+        let tx = x + c * far
+        let ty = y - s * far
+        let r = yada.canvas.Rect { x: std.f32.floor(std.f32.min(x, tx)), y: std.f32.floor(ty), l: std.f32.ceil(std.f32.abs(tx - x)) + 1.0, h: std.f32.ceil(y - ty) + 1.0 }.margin(24.0)
+        t.layer("reflet.shot", r, [x - r.x, y - r.y, tx - r.x, ty - r.y, x - r.x, y - r.y, tx - r.x, ty - r.y, ray, ray])
+    }
+    let on = 1.0 - yada.curves.gentle(SWEPT + 0.05, SETTINGS_OUT - 0.02, u)
+    light(Lamp { x: x, y: y, r: (4.0 + 0.2 * size) * (0.5 + 0.5 * on), lit: 1.0, halo: 0.9 + 0.3 * std.f32.sin(2.0 * time) + 1.1 * ray, alpha: visible * on }, mut t)
 }
 
 // ---- Theme contract ---------------------------------------------------------------------------
