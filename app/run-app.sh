@@ -29,6 +29,7 @@ rm -rf "$FRESH"
 mkdir -p "$FRESH/Contents/MacOS" "$FRESH/Contents/Resources/themes"
 cp build/yada "$FRESH/Contents/MacOS/yada"
 cp src/canvas.metal "$FRESH/Contents/Resources/"
+[ -f resources/AppIcon.icns ] && cp resources/AppIcon.icns "$FRESH/Contents/Resources/AppIcon.icns"
 for d in src/themes/*/; do
     id="$(basename "$d")"
     mkdir -p "$FRESH/Contents/Resources/themes/$id"
@@ -48,6 +49,8 @@ cat > "$FRESH/Contents/Info.plist" <<'PLIST'
     <string>dev.yada.app</string>
     <key>CFBundleExecutable</key>
     <string>yada</string>
+    <key>CFBundleIconFile</key>
+    <string>AppIcon</string>
     <key>CFBundlePackageType</key>
     <string>APPL</string>
     <key>CFBundleShortVersionString</key>

@@ -10,7 +10,7 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 
 | | Do | You should see |
 |---|---|---|
-| 1 | Launch the app | The setup page; an icon in the menu bar |
+| 1 | Launch the app (`./install.sh`, or Spotlight → Yada) | The setup page; the Gallium icon in `/Applications` and Spotlight; the theme's icon in the menu bar |
 | 1b | Without the models (quit, move `~/Library/Application Support/yada/modeles` aside, and any copy in `~/Library/Caches/yada/modeles`, relaunch) | The download starts by itself. Wi-Fi off: the page says so; on: it goes on. Quit and relaunch: it resumes. "Later" closes the page, the menu still shows the progress |
 | 2 | Enter on "Allow", accept the microphone | Its ring turns into a green tick, and the metal button slides to Accessibility |
 | 3 | Enter, enable Yada in System Settings | The page steps aside, then a tick within a second, without relaunching. It says "Yada is ready" and stays open |
@@ -33,12 +33,12 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 | 18 | "Settings…", with the mouse: the arrows of "Appearance", then "Close" | The window changes at once; "Auto" goes back to the appearance of macOS, and says which. It follows if macOS changes meanwhile |
 | 19 | "Settings…", ↓, then ← → with a second microphone plugged in (AirPods, headset). Escape, dictate into it | It is in the list by its name, and it is the one that listens |
 | 20 | Unplug it, "Settings…", dictate; plug it back, dictate | "(unplugged)" next to its name, and the default microphone listens; then it is used again |
-| 21 | "Settings…", ↓ to "Theme", → until the red light, then Option+Space and a sentence; quit and relaunch | The drop under the panel turns into the light at once. The dictation has the light and its shot, after a relaunch too |
+| 21 | "Settings…", ↓ to "Theme", → until the red light, then Option+Space and a sentence; quit and relaunch | The drop under the panel turns into the light at once, and the menu bar icon switches from the Gallium drop (grey → bright while listening) to the Reflet light (grey → red while listening). The choice survives a relaunch |
 | 21b | "Settings…", Escape, and type at once in the app behind; again with the other theme; again with Option+Space right after Escape | The drop swallows the window, or the light burns it away. No key is lost. The dictation starts without waiting |
 | 22 | "Settings…", "Open at login" → Yes, log out and in; then No | Yada is there after login, and in System Settings > General > Login Items. With No, it leaves the list |
 | 23 | "Dictation history" → "Not kept", Escape, dictate, open the menu, quit and relaunch | The text is in the menu until Yada quits, then nowhere |
 | 24 | "Speech models", Enter; then "Show in Finder" | It unfolds; the settings close and the Finder shows the folder |
-| 25 | "Uninstall Yada", Enter, Enter | Nothing but the fold closing: "Cancel" is chosen first. "Uninstall" for real: the window leaves, the icon too, then the data folder and the app |
+| 25 | "Uninstall Yada", Enter, Enter | Nothing but the fold closing: "Cancel" is chosen first. "Uninstall" for real: the window leaves, the icon too, the data folder is removed and `/Applications/Yada.app` moves to the Trash |
 
 Cmd+V is sent with the physical V key: right on AZERTY and QWERTY, wrong on Dvorak and Bépo.
 

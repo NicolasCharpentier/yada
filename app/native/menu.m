@@ -1,5 +1,6 @@
 // Menu bar icon and menu.
 #import <AppKit/AppKit.h>
+#include <math.h>
 #include "bridge.h"
 
 @interface YsTarget : NSObject
@@ -13,62 +14,110 @@ static YsTarget *gTarget;
 static NSString *gLast, *gIcon;
 
 // ---- Icon ----------------------------------------------------------------------------------
-// A drop of blood marked with a Y: outlined when idle, solid between two waves while listening,
-// outlined with three dots while processing. A template image, so macOS tints it in light mode,
-// in dark mode and when selected. Same width in every state.
+// Follows the active theme. Same width in every state.
+// - Gallium: the organic liquid-metal drop shape (template image): muted grey when idle, bright
+//   full-contrast and slightly fuller while listening, pierced by three dots while processing.
+// - Reflet: the recording light (matching reflet.metal): domed grey disc when idle, glowing red
+//   disc with a soft halo while listening, domed grey disc with three dots while processing.
 static const NSSize SIZE = {22, 18};
 
-static NSBezierPath *droplet(CGFloat withdrawal) {
-    CGFloat r = 5.9 - withdrawal, x = 11, y = 6.9, top = 17.4 - withdrawal * 1.9;
+static NSColor *hex_color(uint32_t c, CGFloat a) {
+    return [NSColor colorWithSRGBRed:((c >> 16) & 255) / 255.0
+                               green:((c >> 8) & 255) / 255.0
+                                blue:(c & 255) / 255.0
+                               alpha:a];
+}
+
+// Closed smooth contour matching Gallium's liquid deformation (`gallium.metal` at t = 0.72).
+static NSBezierPath *gallium_blob(CGFloat rx, CGFloat ry) {
+    const int N = 48;
+    const double t = 0.72;
     NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(x, top)];
-    [p curveToPoint:NSMakePoint(x + r, y) controlPoint1:NSMakePoint(x + r * 0.28, top - 3.1) controlPoint2:NSMakePoint(x + r, y + 3.3)];
-    [p appendBezierPathWithArcWithCenter:NSMakePoint(x, y) radius:r startAngle:0 endAngle:180 clockwise:YES];
-    [p curveToPoint:NSMakePoint(x, top) controlPoint1:NSMakePoint(x - r, y + 3.3) controlPoint2:NSMakePoint(x - r * 0.28, top - 3.1)];
+    for (int i = 0; i < N; i++) {
+        double a = (double)i * (2.0 * M_PI / N);
+        double ux = cos(a), uy = sin(a);
+        // AppKit is y-up; negate uy so the silhouette matches the Metal shader's y-down orientation.
+        double sy = -uy;
+        double billow = sin(4.3 * ux + 1.6 * sy + t * 4.0) + 0.54 * cos(5.1 * sy - 3.1 * ux - t * 5.0);
+        double scale = 1.0 / (1.0 + 0.068 * billow);
+        NSPoint pt = NSMakePoint(11.0 + rx * scale * ux, 9.0 + ry * scale * uy);
+        if (i == 0) [p moveToPoint:pt];
+        else [p lineToPoint:pt];
+    }
     [p closePath];
-    p.lineJoinStyle = NSLineJoinStyleRound;
     return p;
 }
-static NSBezierPath *letter(void) {
-    NSBezierPath *p = [NSBezierPath bezierPath];
-    [p moveToPoint:NSMakePoint(8.8, 9.6)];
-    [p lineToPoint:NSMakePoint(11, 6.7)];
-    [p lineToPoint:NSMakePoint(13.2, 9.6)];
-    [p moveToPoint:NSMakePoint(11, 6.7)];
-    [p lineToPoint:NSMakePoint(11, 3.7)];
-    p.lineCapStyle = NSLineCapStyleRound;
-    p.lineJoinStyle = NSLineJoinStyleRound;
-    return p;
+
+static void draw_three_dots(CGFloat spacing, CGFloat radius) {
+    NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationDestinationOut;
+    [NSColor.blackColor set];
+    for (int i = -1; i <= 1; i++) {
+        [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(11.0 + i * spacing - radius, 9.0 - radius, radius * 2.0, radius * 2.0)] fill];
+    }
+    NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationSourceOver;
 }
-static NSImage *icon(NSString *state) {
-    BOOL listening = [state isEqualToString:@"listening"], processing = [state isEqualToString:@"processing"];
+
+static NSImage *gallium_icon(BOOL listening, BOOL processing) {
     NSImage *im = [NSImage imageWithSize:SIZE flipped:NO drawingHandler:^BOOL(NSRect r) {
-        [NSColor.blackColor set];
-        if (listening) {
-            [droplet(0) fill];
-            for (int c = -1; c <= 1; c += 2) {
-                NSBezierPath *wave = [NSBezierPath bezierPath];
-                [wave appendBezierPathWithArcWithCenter:NSMakePoint(11, 6.9) radius:9 startAngle:c > 0 ? -32 : 148 endAngle:c > 0 ? 32 : 212];
-                wave.lineWidth = 1.5;
-                wave.lineCapStyle = NSLineCapStyleRound;
-                [wave stroke];
-            }
-            NSGraphicsContext.currentContext.compositingOperation = NSCompositingOperationDestinationOut;
-        } else {
-            NSBezierPath *g = droplet(0.7);
-            g.lineWidth = 1.4;
-            [g stroke];
-        }
-        if (processing) {
-            for (int i = -1; i <= 1; i++) [[NSBezierPath bezierPathWithOvalInRect:NSMakeRect(11 + i * 2.9 - 0.95, 5.85, 1.9, 1.9)] fill];
-        } else {
-            NSBezierPath *y = letter();
-            y.lineWidth = listening ? 1.6 : 1.4;
-            [y stroke];
-        }
+        (void)r;
+        CGFloat rx = listening ? 6.6 : 6.0;
+        CGFloat ry = listening ? 6.0 : 5.4;
+        CGFloat alpha = listening ? 1.0 : (processing ? 0.65 : 0.46);
+        [[NSColor colorWithWhite:0.0 alpha:alpha] set];
+        [gallium_blob(rx, ry) fill];
+        if (processing) draw_three_dots(2.9, 0.92);
         return YES;
     }];
     im.template = YES;
+    return im;
+}
+
+static NSImage *reflet_icon(BOOL listening, BOOL processing) {
+    NSImage *im = [NSImage imageWithSize:SIZE flipped:NO drawingHandler:^BOOL(NSRect r) {
+        (void)r;
+        NSPoint center = NSMakePoint(11.0, 9.0);
+        if (listening) {
+            // Soft red halo, then the domed red recording disc (colors from reflet.metal).
+            CGFloat halo_r = 8.8;
+            NSGradient *halo = [[NSGradient alloc] initWithColorsAndLocations:
+                hex_color(0xFF3828, 0.52), 0.0,
+                hex_color(0xFF3828, 0.20), 0.52,
+                hex_color(0xFF3828, 0.0), 1.0, nil];
+            [halo drawFromCenter:center radius:2.0 toCenter:center radius:halo_r options:0];
+
+            CGFloat disc_r = 5.1;
+            NSBezierPath *disc = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - disc_r, center.y - disc_r, disc_r * 2.0, disc_r * 2.0)];
+            NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:
+                hex_color(0xFF6A58, 1.0), 0.0,
+                hex_color(0xF93526, 1.0), 0.55,
+                hex_color(0xDB1F14, 1.0), 1.0, nil];
+            [NSGraphicsContext saveGraphicsState];
+            [disc addClip];
+            [g drawFromCenter:NSMakePoint(center.x - disc_r * 0.25, center.y + disc_r * 0.35) radius:0.0 toCenter:center radius:disc_r * 1.15 options:NSGradientDrawsAfterEndingLocation];
+            [NSGraphicsContext restoreGraphicsState];
+        } else {
+            // Unlit grey domed disc (colors from reflet.metal).
+            CGFloat disc_r = 4.9;
+            NSBezierPath *disc = [NSBezierPath bezierPathWithOvalInRect:NSMakeRect(center.x - disc_r, center.y - disc_r, disc_r * 2.0, disc_r * 2.0)];
+            NSGradient *g = [[NSGradient alloc] initWithColorsAndLocations:
+                hex_color(0xA9ACB2, 1.0), 0.0,
+                hex_color(0x85888F, 1.0), 0.55,
+                hex_color(0x63666D, 1.0), 1.0, nil];
+            [NSGraphicsContext saveGraphicsState];
+            [disc addClip];
+            [g drawFromCenter:NSMakePoint(center.x - disc_r * 0.25, center.y + disc_r * 0.35) radius:0.0 toCenter:center radius:disc_r * 1.15 options:NSGradientDrawsAfterEndingLocation];
+            [NSGraphicsContext restoreGraphicsState];
+            if (processing) draw_three_dots(2.7, 0.85);
+        }
+        return YES;
+    }];
+    im.template = NO;
+    return im;
+}
+
+static NSImage *icon(NSString *theme, NSString *state) {
+    BOOL listening = [state isEqualToString:@"listening"], processing = [state isEqualToString:@"processing"];
+    NSImage *im = [theme isEqualToString:@"reflet"] ? reflet_icon(listening, processing) : gallium_icon(listening, processing);
     im.accessibilityDescription = listening ? @"Yada, listening" : processing ? @"Yada, working" : @"Yada";
     return im;
 }
@@ -79,14 +128,19 @@ static NSMenu *new_one(void) {
     m.autoenablesItems = NO;
     return m;
 }
-// See `compose_menu` for the format. `*state` and `*bubble`: icon and tooltip, if given.
-static NSMenu *build(NSString *spec, NSString **state, NSString **bubble) {
+// See `compose_menu` for the format. `*theme`, `*state` and `*bubble`: icon and tooltip, if given.
+static NSMenu *build(NSString *spec, NSString **theme, NSString **state, NSString **bubble) {
     NSMutableArray<NSMenu *> *stack = [NSMutableArray arrayWithObject:new_one()];
     for (NSString *l in [spec componentsSeparatedByString:@"\n"]) {
         if ([l isEqualToString:@"-"]) { [stack.lastObject addItem:NSMenuItem.separatorItem]; continue; }
         NSArray<NSString *> *c = [l componentsSeparatedByString:@"\t"];
         if (c.count < 3) continue;
-        if ([c[1] isEqualToString:@"@"]) { if ([c[0] isEqualToString:@"tooltip"]) *bubble = c[2]; else *state = c[2]; continue; }
+        if ([c[1] isEqualToString:@"@"]) {
+            if ([c[0] isEqualToString:@"tooltip"]) *bubble = c[2];
+            else if ([c[0] isEqualToString:@"theme"]) *theme = c[2];
+            else *state = c[2];
+            continue;
+        }
         if ([c[1] containsString:@"<"]) { if (stack.count > 1) [stack removeLastObject]; continue; }
         NSMenuItem *i = [[NSMenuItem alloc] initWithTitle:c[2] action:@selector(click:) keyEquivalent:@""];
         i.target = gTarget;
@@ -112,12 +166,13 @@ void ys_menu(const uint8_t *p, size_t n) {
             gTarget = [YsTarget new];
             gItem = [NSStatusBar.systemStatusBar statusItemWithLength:NSSquareStatusItemLength];
         }
-        NSString *state = @"idle", *bubble = @"Yada";
-        gItem.menu = build(spec, &state, &bubble);
+        NSString *theme = @"gallium", *state = @"idle", *bubble = @"Yada";
+        gItem.menu = build(spec, &theme, &state, &bubble);
         gItem.button.toolTip = bubble;
-        if (![state isEqualToString:gIcon]) {
-            gIcon = state;
-            gItem.button.image = icon(state);
+        NSString *key = [NSString stringWithFormat:@"%@:%@", theme, state];
+        if (![key isEqualToString:gIcon]) {
+            gIcon = key;
+            gItem.button.image = icon(theme, state);
         }
     }
 }

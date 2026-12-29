@@ -52,13 +52,20 @@ static NSArray<NSString *> *belongings(NSString *home, NSString *caches, NSStrin
 static bool erase(pid_t pid, NSString *home, NSString *caches, NSString *ident, NSString *bundle) {
     if (!home.isAbsolutePath || home.length < 2 || ![ident hasPrefix:@"dev.yada."] || ![bundle.pathExtension isEqualToString:@"app"]) return false;
     static const char *script =
-        "pid=$1 id=$2 app=$3; shift 3\n"
+        "pid=$1 id=$2 app=$3 home=$4; shift 4\n"
         "n=0; while kill -0 \"$pid\" 2>/dev/null && [ $n -lt 100 ]; do sleep 0.1; n=$((n+1)); done\n"
         "/usr/bin/defaults delete \"$id\"\n"
         "/bin/rm -rf -- \"$@\"\n"
         "/usr/bin/tccutil reset All \"$id\"\n"
-        "/bin/rm -rf -- \"$app\"\n";
-    NSMutableArray<NSString *> *a = [@[@"/bin/sh", @"-c", @(script), @"yada-uninstall", [NSString stringWithFormat:@"%d", pid], ident, bundle] mutableCopy];
+        "case \"$app\" in\n"
+        "  /Applications/*|/Users/*/Applications/*)\n"
+        "    /usr/bin/trash \"$app\" 2>/dev/null || /bin/rm -rf -- \"$app\"\n"
+        "    ;;\n"
+        "  *)\n"
+        "    /bin/rm -rf -- \"$app\"\n"
+        "    ;;\n"
+        "esac\n";
+    NSMutableArray<NSString *> *a = [@[@"/bin/sh", @"-c", @(script), @"yada-uninstall", [NSString stringWithFormat:@"%d", pid], ident, bundle, home] mutableCopy];
     [a addObjectsFromArray:belongings(home, caches, ident)];
     const char *argv[a.count + 1];
     for (NSUInteger i = 0; i < a.count; i++) argv[i] = a[i].fileSystemRepresentation;

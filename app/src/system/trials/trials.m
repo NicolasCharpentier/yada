@@ -250,8 +250,9 @@ static void png(NSString *file_path, NSSize t, CGFloat scale, void (^drawing)(vo
     [NSGraphicsContext restoreGraphicsState];
     [[b representationUsingType:NSBitmapImageFileTypePNG properties:@{}] writeToFile:file_path atomically:YES];
 }
-// Tints a template image the way the menu bar does.
+// Tints a template image the way the menu bar does; leaves color icons as drawn.
 static NSImage *apply_tint(NSImage *im, NSColor *c) {
+    if (!im.template) return im;
     return [NSImage imageWithSize:im.size flipped:NO drawingHandler:^BOOL(NSRect r) {
         [im drawInRect:r];
         [c set];
@@ -282,33 +283,37 @@ static CGFloat height(NSMenu *m) {
     return h;
 }
 static void images(NSString *folder) {
+    NSArray *themes = @[@"gallium", @"reflet"];
     NSArray *states = @[@"idle", @"listening", @"processing"];
-    png([folder stringByAppendingPathComponent:@"icones.png"], NSMakeSize(420, 200), 2, ^{
-        for (int night = 0; night < 2; night++) {
-            [[NSColor colorWithWhite:night ? 0.13 : 0.93 alpha:1] set];
-            NSRectFill(NSMakeRect(0, night ? 0 : 100, 420, 100));
-            for (int e = 0; e < 3; e++) {
-                NSImage *im = apply_tint(icon(states[e]), night ? NSColor.whiteColor : NSColor.blackColor);
-                [im drawInRect:NSMakeRect(20 + e * 135, (night ? 0 : 100) + 15, 88, 72)];     // enlarged 4 times
-                [im drawInRect:NSMakeRect(20 + e * 135 + 96, (night ? 0 : 100) + 41, 22, 18)]; // actual size
+    png([folder stringByAppendingPathComponent:@"icones.png"], NSMakeSize(420, 400), 2, ^{
+        for (int t = 0; t < 2; t++) {
+            CGFloat baseY = (1 - t) * 200;
+            for (int night = 0; night < 2; night++) {
+                [[NSColor colorWithWhite:night ? 0.13 : 0.93 alpha:1] set];
+                NSRectFill(NSMakeRect(0, baseY + (night ? 0 : 100), 420, 100));
+                for (int e = 0; e < 3; e++) {
+                    NSImage *im = apply_tint(icon(themes[t], states[e]), night ? NSColor.whiteColor : NSColor.blackColor);
+                    [im drawInRect:NSMakeRect(20 + e * 135, baseY + (night ? 0 : 100) + 15, 88, 72)];     // enlarged 4 times
+                    [im drawInRect:NSMakeRect(20 + e * 135 + 96, baseY + (night ? 0 : 100) + 41, 22, 18)]; // actual size
+                }
             }
         }
     });
-    NSString *spec = [@[@"icon\t@\tidle", @"toggle\t\tDémarrer la dictée (Cmd+Shift+D)", @"-", @"info\tg\tDernières dictées",
+    NSString *spec = [@[@"theme\t@\tgallium", @"icon\t@\tidle", @"toggle\t\tDémarrer la dictée (Cmd+Shift+D)", @"-", @"info\tg\tDernières dictées",
         @"recent:0\t\t14:32 · On se retrouve demain à dix heures…", @"recent:1\t\t11:05 · Bonjour.", @"-", @"themes\t>\tThème",
         @"theme:gallium\t\tGallium", @"theme:cobalt\tc\tCobalt", @"theme:onyx\t\tOnyx", @"end\t<\t", @"-", @"info\tg\tModèles : prêts", @"info\tg\tMicro : autorisé",
         @"accessibility\t\tAccessibilité : requise (cliquer pour autoriser)", @"-", @"permissions\t\tVérifier les permissions", @"-", @"quit\t\tQuitter Yada"] componentsJoinedByString:@"\n"];
-    NSString *state, *bubble;
-    NSMenu *m = build(spec, &state, &bubble);
+    NSString *theme = @"gallium", *state = @"idle", *bubble = @"Yada";
+    NSMenu *m = build(spec, &theme, &state, &bubble);
     NSMenu *sub = [m itemWithTitle:@"Thème"].submenu;
-    say("menu: 15 lines, submenu of 3 themes with one checked, status lines greyed out", m.itemArray.count == 15 && sub.itemArray.count == 3 && sub.itemArray[1].state && !m.itemArray[2].enabled && m.itemArray[3].enabled && [state isEqual:@"idle"]);
+    say("menu: 15 lines, submenu of 3 themes with one checked, status lines greyed out", m.itemArray.count == 15 && sub.itemArray.count == 3 && sub.itemArray[1].state && !m.itemArray[2].enabled && m.itemArray[3].enabled && [theme isEqual:@"gallium"] && [state isEqual:@"idle"]);
     CGFloat h = height(m) + 40;
     png([folder stringByAppendingPathComponent:@"menu.png"], NSMakeSize(1000, h), 2, ^{
         for (int night = 0; night < 2; night++) {
             CGFloat x = night * 500;
             [[NSColor colorWithWhite:night ? 0.1 : 0.85 alpha:1] set];
             NSRectFill(NSMakeRect(x, 0, 500, h));
-            [apply_tint(icon(state), night ? NSColor.whiteColor : NSColor.blackColor) drawInRect:NSMakeRect(x + 16, h - 21, 22, 18)];
+            [apply_tint(icon(theme, state), night ? NSColor.whiteColor : NSColor.blackColor) drawInRect:NSMakeRect(x + 16, h - 21, 22, 18)];
             [[NSColor colorWithWhite:night ? 0.2 : 0.97 alpha:1] set];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 10, h - 26 - height(m), 360, height(m)) xRadius:9 yRadius:9] fill];
             [[NSBezierPath bezierPathWithRoundedRect:NSMakeRect(x + 373, h - 170 - height(sub), 118, height(sub)) xRadius:9 yRadius:9] fill];
@@ -316,9 +321,12 @@ static void images(NSString *folder) {
             draw_menu(sub, x + 373, h - 170, 118, night);
         }
     });
-    BOOL model = YES;
-    for (NSString *e in states) model &= icon(e).template && icon(e).accessibilityDescription.length;
-    say("icons: template images, described for VoiceOver", model);
+    BOOL ok = YES;
+    for (NSString *e in states) {
+        NSImage *g = icon(@"gallium", e), *r = icon(@"reflet", e);
+        ok &= g.template && !r.template && g.accessibilityDescription.length && r.accessibilityDescription.length;
+    }
+    say("icons: gallium template, reflet color, all described for VoiceOver", ok);
 }
 
 static void trials_permissions(void) {

@@ -254,6 +254,7 @@ priv fn keep(mut v: LiveOne) needs { yada.bridge.Thread, std.sys.Fs } {
 
 priv fn menu_state(v: LiveOne) -> yada.contracts.MenuState {
     yada.contracts.MenuState {
+        theme: v.theme.id()
         phase: v.session.state.phase
         shortcut: v.session.shortcut.clone()
         models: v.session.models

@@ -7,17 +7,21 @@ shortcut Option+Space by default, data in `~/Library/Application Support/yada/`,
 - Traps of the language, drawing, performance: [NOTES-BLOOD.md](NOTES-BLOOD.md).
 - What only a human can check: [MANUAL-TEST.md](MANUAL-TEST.md).
 
-## Running
+## Running and installing
 
 ```sh
-cd app                              # or ./run-app.sh from the root
-./run-app.sh                        # builds, signs, replaces the running instance, launches
+cd app                              # or ./install.sh / ./run-app.sh from the root
+./install.sh                        # builds, signs, installs to /Applications/Yada.app and launches
+./run-app.sh                        # dev: builds, signs, replaces the running instance, launches build/Yada.app
 ./run-app.sh --shortcut cmd+shift+e # options go to the app; this one lasts until it quits
 YADA_NO_LAUNCH=1 ./run-app.sh       # builds and signs, stops and launches nothing
 ```
 
 The first build takes about 30 s for `transcribe.cpp`; later ones about 3 s. Permissions follow the
-identifier and the "Yada Dev" certificate (`scripts/setup-signing.sh`), so they survive rebuilds.
+identifier and the "Yada Dev" certificate (`scripts/setup-signing.sh`, called automatically by `install.sh`),
+so they survive rebuilds and updates. When launched from Spotlight, Finder or Open at login, Yada redirects
+its own log to `~/Library/Logs/yada.log` (`native/bridge.m`). The app icon (`resources/AppIcon.icns`) is
+regenerated with `scripts/make-icon.sh`.
 
 ### Install Blood
 
@@ -145,8 +149,8 @@ kept in `settings.json`, in the data folder (`src/core/preferences.blood`); an e
 - **Speech models** and **Uninstall Yada** unfold (`State.Fold`): explanations, then buttons, the first of which only
   folds back. Models cannot be chosen, on purpose.
 - **Uninstalling** (`native/life.m`): a small shell helper waits for Yada to quit, then deletes what `belongings`
-  lists, resets the permissions, and deletes the app. Anything new that Yada writes elsewhere goes in that list. It
-  refuses to run outside a `.app`.
+  lists, resets the permissions, and moves the app to the Trash when installed in `/Applications` (or removes it
+  otherwise). Anything new that Yada writes elsewhere goes in that list. It refuses to run outside a `.app`.
 
 End words ("stop", "valide") still exist in the engine, off and undocumented for users: `EndRule.words`.
 
@@ -171,7 +175,9 @@ carries out. Themes have nothing to change.
   (`native/mic.m`). The outlet uses it too.
 - A line with options shows only the chosen one, between two arrows, and goes around.
 - The theme is chosen by its icon, without a name (`Line.icons`, `Theme.icon`): the
-  others are a surprise. It also shows under the panel, and changes at once.
+  others are a surprise. It also shows under the panel, and changes at once — including the menu bar icon
+  (Gallium's organic drop, grey at rest and bright while listening; Reflet's grey recording light, turning red
+  while listening).
 
 ## Writing a theme
 

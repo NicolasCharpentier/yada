@@ -11,7 +11,7 @@ bottom of the screen. Press it again to review them, then Enter sends them to th
 > Work in progress. There is no installer yet: you build it from source, on an Apple Silicon Mac with
 > macOS 15 or later.
 
-## Build and run
+## Build and install
 
 You need the Xcode command line tools, `cmake`, `ninja`, [Blood](app/README.md#install-blood) 0.0.23,
 and 3.1 GB of disk. At first launch, Yada downloads its two models from Hugging Face (no account) into
@@ -23,14 +23,20 @@ and 3.1 GB of disk. At first launch, Yada downloads its two models from Hugging 
 | [handy-computer/cohere-transcribe-2.0-gguf](https://huggingface.co/handy-computer/cohere-transcribe-2.0-gguf) | `cohere-transcribe-2.0-Q8_0.gguf` |
 
 ```sh
+./install.sh                   # sets up local signing, builds, installs to /Applications/Yada.app and launches
+```
+
+For local development (without touching `/Applications/Yada.app`):
+
+```sh
 app/scripts/setup-signing.sh   # once: a local certificate, so that macOS remembers the permissions
-./run-app.sh                   # builds, signs and launches
+./run-app.sh                   # builds, signs and launches app/build/Yada.app
 ```
 
 ## Uninstall
 
 Settings, then "Uninstall Yada": your dictations, settings, models and permissions are deleted, then the app
-itself. Without a window: `Yada.app/Contents/MacOS/yada --uninstall --yes`.
+itself is moved to the Trash. Without a window: `/Applications/Yada.app/Contents/MacOS/yada --uninstall --yes`.
 
 ## What is in here
 

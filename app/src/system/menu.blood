@@ -1,13 +1,13 @@
 /// Menu contents, as text for `ys_menu`: "id \t flags \t title" per line (g greyed out, c checked,
-/// > opens a submenu, < closes it, "-" separator). The "@" lines give the icon (idle, listening,
-/// processing) and the tooltip.
+/// > opens a submenu, < closes it, "-" separator). The "@" lines give the theme, the icon state
+/// (idle, listening, processing) and the tooltip.
 namespace yada.system
 
 /// `recents`: labels of the last dictations, most recent first.
 pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
     let r = m.shortcut
     let icon = if m.phase is .Listening | .Dictation { "listening" } else if m.phase is .Finalizing { "processing" } else { "idle" }
-    let o: Vec<str> = ["icon\t@\t$icon", "tooltip\t@\tYada — $r"]
+    let o: Vec<str> = ["theme\t@\t${m.theme}", "icon\t@\t$icon", "tooltip\t@\tYada — $r"]
     match m.phase {
         .Idle | .Sending | .Copied | .Cancellation => o.push("toggle\t\tStart dictating ($r)")
         .Listening | .Dictation => o.push("toggle\t\tStop and edit ($r)")

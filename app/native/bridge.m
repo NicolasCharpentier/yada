@@ -1,7 +1,9 @@
 // Log, messages to the UI loop, panel keyboard and mouse, screens.
 #import <AppKit/AppKit.h>
 #include <fcntl.h>
+#include <sys/stat.h>
 #include <time.h>
+#include <unistd.h>
 #include "bridge.h"
 
 extern void *blood_mac_nswindow(uint64_t host);
@@ -18,7 +20,30 @@ static NSString *to_string(const uint8_t *p, size_t n) { return [[NSString alloc
 double yp_now(void) { return clock_gettime_nsec_np(CLOCK_UPTIME_RAW) * 1e-9; }
 
 static double gDeparture;
+static void ensure_log_file(void) {
+    static dispatch_once_t once;
+    dispatch_once(&once, ^{
+        // When launched from Spotlight, Finder or Open at login, stderr is /dev/null (a non-tty
+        // character device). Redirect it to ~/Library/Logs/yada.log; leave CLI, run-app.sh and
+        // trials untouched.
+        struct stat st;
+        if (isatty(STDERR_FILENO) || fstat(STDERR_FILENO, &st) != 0 || !S_ISCHR(st.st_mode)) return;
+        if (![NSBundle.mainBundle.bundlePath.pathExtension isEqualToString:@"app"]) return;
+        NSString *dir = [NSHomeDirectory() stringByAppendingPathComponent:@"Library/Logs"];
+        [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+        NSString *path = [dir stringByAppendingPathComponent:@"yada.log"];
+        struct stat lst;
+        int flags = O_WRONLY | O_CREAT | ((stat(path.fileSystemRepresentation, &lst) == 0 && lst.st_size > (1 << 20)) ? O_TRUNC : O_APPEND);
+        int fd = open(path.fileSystemRepresentation, flags, 0600);
+        if (fd >= 0) {
+            dup2(fd, STDERR_FILENO);
+            close(fd);
+            setvbuf(stderr, NULL, _IOLBF, 0);
+        }
+    });
+}
 void yp_log_c(const char *msg) {
+    ensure_log_file();
     if (!gDeparture) gDeparture = yp_now();
     fprintf(stderr, "[yada %8.3f] %s\n", yp_now() - gDeparture, msg);
 }

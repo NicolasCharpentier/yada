@@ -188,10 +188,14 @@ priv fn state(phase: yada.contracts.Phase) -> yada.contracts.MenuState {
 
 test "menu: first line, cancelling and icon by phase" {
     let idle = compose_menu(state(.Idle), [])
+    assert idle.contains("theme\t@\tgallium")
     assert idle.contains("toggle\t\tStart dictating (⇧⌘D)")
     assert idle.contains("icon\t@\tidle")
     assert idle.contains("settings\t\tSettings…")
     assert !idle.contains("cancel")
+    let r = state(.Listening)
+    r.theme = "reflet"
+    assert compose_menu(r, []).contains("theme\t@\treflet") && compose_menu(r, []).contains("icon\t@\tlistening")
     let listening = compose_menu(state(.Dictation), [])
     assert listening.contains("settings\tg\tSettings…")
     assert listening.contains("Stop and edit (⇧⌘D)")

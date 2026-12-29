@@ -137,6 +137,7 @@ pub struct Dictation { pub duration_s: f64, pub app: str, pub end: EndMode, pub 
 /// What the menu bar menu shows.
 @derive(Eq, Show)
 pub struct MenuState {
+    pub theme: str = "gallium"
     pub phase: Phase = .Idle
     pub shortcut: str = ""
     pub models: ModelsState = .Unloaded
