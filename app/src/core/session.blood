@@ -743,6 +743,13 @@ priv fn Session.give_up(mut s: Session, t: f64) {
 
 priv fn Session.focus_on(mut s: Session, i: u64, t: f64) {
     if s.state.settings.focus == i { return }
+    if i < s.state.settings.focus {
+        s.state.settings.up.advance(t, 0.24, 1.0)
+        s.state.settings.up.v += 32.0 * (1.0 - yada.curves.sat(s.state.settings.up.x))
+    } else {
+        s.state.settings.down.advance(t, 0.24, 1.0)
+        s.state.settings.down.v += 32.0 * (1.0 - yada.curves.sat(s.state.settings.down.x))
+    }
     s.give_up(t)
     s.fold_back()
     s.state.settings.focus = i

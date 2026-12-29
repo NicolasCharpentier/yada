@@ -41,9 +41,18 @@ pub fn body(mut t: yada.canvas.Canvas, cx: f32, cy: f32, dl: f32, dh: f32, cold:
 priv fn bold() -> yada.canvas.Typeface { avenir(15.0, 600.0) }
 pub fn option() -> yada.canvas.Typeface { avenir(13.5, 600.0) }
 priv fn small() -> yada.canvas.Typeface { avenir(12.0, 600.0) }
+priv fn glyph(size: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { size: size, weight: 600.0 } }
 
 const CLOSE: str = "Close"
 const ESC: str = "esc"
+/// Keycaps: header (↑ ↓ and esc), focused action rows (⏎), and inside the focused fold button.
+const KEY_H: f32 = 18.0
+const ESC_W: f32 = 28.0
+const UD_W: f32 = 19.0
+const RET_W: f32 = 21.0
+const RET_SLOT: f32 = 24.0
+const BTN_RET_W: f32 = 18.0
+const BTN_RET_H: f32 = 17.0
 /// Room for an icon between its arrows, and its size.
 const ICON_W: f32 = 34.0
 const ICON: f32 = 9.5
@@ -76,12 +85,18 @@ priv fn fold_height(l: yada.state.Line) -> f32 needs { yada.canvas.Native } {
     h
 }
 
+/// A fold button: wide enough for its word centered when idle, or shifted left beside `⏎` when picked.
+priv fn fold_button(word: str, right: f32, y: f32) -> yada.canvas.Rect needs { yada.canvas.Native } {
+    let l = std.f32.round(yada.canvas.measure(word, option()) + 44.0)
+    yada.canvas.Rect { x: right - l, y: y, l: l, h: 30.0 }
+}
+
 /// The buttons of the line whose top is at `y`, there or not.
 priv fn buttons(l: yada.state.Line, right: f32, y: f32) -> Vec<yada.canvas.Rect> needs { yada.canvas.Native } {
     let o: Vec<yada.canvas.Rect> = []
     let x = right
     for a in l.fold.actions {
-        let b = yada.themes.gallium.permissions.button(a, x, y + LINE + fold_height(l) - BUTTONS + 4.0)
+        let b = fold_button(a, x, y + LINE + fold_height(l) - BUTTONS + 4.0)
         x = b.x - 8.0
         o.push(b)
     }
@@ -99,7 +114,7 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
     } }
     let top = std.f32.min((e.h - h - BELOW) * 0.45, e.h - h - longest - BELOW - 12.0)
     let c = yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max(top, 12.0)), l: 2.0 * HALF_W, h: h + unfolded }
-    let lc = yada.canvas.measure(CLOSE, small()) + yada.canvas.measure(ESC, avenir(11.0, 500.0)) + 6.0
+    let lc = yada.canvas.measure(CLOSE, small()) + 6.0 + ESC_W
     let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - PAD - lc - 10.0, y: c.y + 19.0, l: lc + 20.0, h: 28.0 } }
     let y = c.y + HEAD
     for i in 0..e.settings.lines.len() {
@@ -133,8 +148,43 @@ pub fn pill(mut t: yada.canvas.Canvas, r: yada.canvas.Rect, night: f32, o: f32) 
     t.flat_rect(r, 8.0, c, c)
 }
 
-/// A line's content; `ink`: 0 dark ink, 1 light ink; `o`: opacity.
-priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line, r: yada.canvas.Rect, options: Vec<yada.canvas.Rect>, ink: f32, o: f32, value: f32) needs { yada.canvas.Native } {
+/// A small tactile keycap, either on the anodized plate (`on_ingot = false`) or on the sliding ingot.
+/// `ink`: 0 dark glyph (light surface / bright ingot), 1 light glyph (dark surface / dark ingot).
+priv fn keycap(mut t: yada.canvas.Canvas, label: str, r: yada.canvas.Rect, face: yada.canvas.Typeface, on_ingot: bool, ink: f32, o: f32, press: f32 = 0.0) needs { yada.canvas.Native } {
+    if o <= 0.002 { return }
+    let dy = 1.2 * press
+    let k = yada.canvas.Rect { y: r.y + dy, ..r }
+    let lip_o = o * (1.0 - press)
+    if lip_o > 0.002 {
+        let lip = if on_ingot {
+            yada.canvas.hex(0x141820, 0.25 * lip_o).to(yada.canvas.hex(0x000000, 0.55 * lip_o), ink)
+        } else {
+            yada.canvas.hex(0x141A24, 0.18 * lip_o).to(yada.canvas.hex(0x000000, 0.50 * lip_o), ink)
+        }
+        t.flat_rect(yada.canvas.Rect { y: k.y + 1.3, ..k }, 5.0, lip, lip)
+    }
+    let top = if on_ingot {
+        yada.canvas.hex(0xFFFFFF, 0.42 * o).to(yada.canvas.hex(0xFFFFFF, 0.18 * o), ink)
+    } else {
+        yada.canvas.hex(0xFFFFFF, 0.72 * o).to(yada.canvas.hex(0xFFFFFF, 0.10 * o), ink)
+    }
+    let bot = if on_ingot {
+        yada.canvas.hex(0x10141C, 0.08 * o).to(yada.canvas.hex(0xFFFFFF, 0.07 * o), ink)
+    } else {
+        yada.canvas.hex(0xE8ECF4, 0.50 * o).to(yada.canvas.hex(0xFFFFFF, 0.04 * o), ink)
+    }
+    let rim = if on_ingot {
+        yada.canvas.hex(0x141820, 0.24 * o).to(yada.canvas.hex(0xFFFFFF, 0.24 * o), ink)
+    } else {
+        yada.canvas.hex(0x141A24, 0.18 * o).to(yada.canvas.hex(0xFFFFFF, 0.18 * o), ink)
+    }
+    t.flat_rect(k, 5.0, top, bot, 1.0, rim)
+    let gx = yada.words.half(k.x + (k.l - yada.canvas.measure(label, face)) * 0.5)
+    engrave(mut t, label, gx, k.y - 0.5, face, k.h, 0.9, o, ink)
+}
+
+/// A line's content; `ink`: 0 dark ink, 1 light ink; `o`: opacity; `on_ingot`: true on the focused pass.
+priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line, r: yada.canvas.Rect, options: Vec<yada.canvas.Rect>, ink: f32, o: f32, value: f32, on_ingot: bool) needs { yada.canvas.Native } {
     if o <= 0.0 { return }
     let y = r.y + (LINE - 22.0) * 0.5
     engrave(mut t, l.name, r.x + PAD - EDGE, y, bold(), 22.0, 1.0, o, ink)
@@ -154,15 +204,23 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
         return
     }
     let right = r.x + r.l - PAD + EDGE
+    let ret = yada.canvas.Rect { x: right - RET_W + 4.0, y: r.y + (LINE - KEY_H) * 0.5, l: RET_W, h: KEY_H }
     if l.folds() {
-        // A cross that loses its upright.
+        // Off the ingot, `+` / `–`; on the ingot while closed, `+` gives way to `⏎`.
         let open = yada.curves.sat(l.fold.amount.x)
-        engrave(mut t, "+", right - 9.0, y - 1.0, bold(), 22.0, 1.0, o * 0.8 * (1.0 - open), ink)
-        engrave(mut t, "–", right - 9.0, y - 1.0, bold(), 22.0, 1.0, o * 0.8 * open, ink)
-        for m in l.values { engrave(mut t, m.text, yada.words.half(right - 20.0 - yada.canvas.measure(m.text, option())), r.y + (LINE - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
+        if on_ingot {
+            keycap(mut t, "⏎", ret, glyph(10.5), true, ink, o * (1.0 - open))
+        } else {
+            engrave(mut t, "+", yada.words.half(ret.x + (ret.l - yada.canvas.measure("+", bold())) * 0.5), y - 1.0, bold(), 22.0, 1.0, o * 0.8 * (1.0 - open), ink)
+        }
+        engrave(mut t, "–", yada.words.half(ret.x + (ret.l - yada.canvas.measure("–", bold())) * 0.5), y - 1.0, bold(), 22.0, 1.0, o * 0.8 * open, ink)
+        for m in l.values { engrave(mut t, m.text, yada.words.half(right - RET_SLOT - yada.canvas.measure(m.text, option())), r.y + (LINE - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
         return
     }
-    for m in l.values { engrave(mut t, m.text, yada.words.half(right - yada.canvas.measure(m.text, bold())), y, bold(), 22.0, value, o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
+    // Shortcut line: `⏎` appears on the ingot while idle, and fades away during capture.
+    let idle = 1.0 - yada.curves.sat(e.settings.capture.x)
+    if on_ingot { keycap(mut t, "⏎", ret, glyph(10.5), true, ink, o * idle) }
+    for m in l.values { engrave(mut t, m.text, yada.words.half(right - RET_SLOT - yada.canvas.measure(m.text, bold())), y, bold(), 22.0, value, o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
 }
 
 /// Between two places of a list, `k` from the first.
@@ -196,7 +254,14 @@ priv fn unfold(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Lin
     let b = buttons(l, c.x + c.l - PAD + 4.0, r.y)
     for i in 0..b.len() {
         pill(mut t, b[i], n, o * (0.09 + 0.07 * hover(e, b[i])))
-        yada.themes.gallium.permissions.word(e, mut t, l.fold.actions[i], b[i], yada.curves.sat(1.0 - std.f32.abs(l.fold.place.x - i.to_f32()) * 1.4) * yada.curves.gentle(0.6, 1.0, k), o)
+        let picked = yada.curves.sat(1.0 - std.f32.abs(l.fold.place.x - i.to_f32())) * yada.curves.gentle(0.6, 1.0, k)
+        let word = l.fold.actions[i]
+        let lw = yada.canvas.measure(word, option())
+        let wx = yada.words.half(b[i].x + (b[i].l - lw) * 0.5 - 9.5 * picked)
+        engrave(mut t, word, wx, b[i].y + 5.0, option(), 20.0, 0.8, o * (1.0 - picked), n)
+        engrave(mut t, word, wx, b[i].y + 5.0, option(), 20.0, 1.0, o * picked, 1.0 - n)
+        let rk = yada.canvas.Rect { x: b[i].x + b[i].l - 8.0 - BTN_RET_W, y: b[i].y + (b[i].h - BTN_RET_H) * 0.5, l: BTN_RET_W, h: BTN_RET_H }
+        keycap(mut t, "⏎", rk, glyph(9.5), true, 1.0 - n, o * picked)
     }
     t.without_clip()
 }
@@ -221,7 +286,20 @@ pub fn draw(e: yada.state.State, th: yada.themes.Theme, mut t: yada.canvas.Canva
     let hc = hover(e, z.close)
     pill(mut t, z.close, n, 0.10 * hc)
     engrave(mut t, CLOSE, z.close.x + 10.0, z.close.y + 4.0, small(), 20.0, 1.0, 0.75 + 0.25 * hc, n)
-    engrave(mut t, ESC, z.close.x + 16.0 + yada.canvas.measure(CLOSE, small()), z.close.y + 4.0, avenir(11.0, 500.0), 20.0, 0.5, 0.65, n)
+    let esc_r = yada.canvas.Rect { x: z.close.x + 16.0 + yada.canvas.measure(CLOSE, small()), y: z.close.y + 5.0, l: ESC_W, h: KEY_H }
+    keycap(mut t, ESC, esc_r, avenir(10.0, 600.0), false, n, 0.80 + 0.20 * hc)
+    // Header up/down navigation hint, beside Close.
+    let sep_x = z.close.x - 4.0
+    let sep_c = yada.canvas.hex(0x141A24, 0.14).to(yada.canvas.hex(0xFFFFFF, 0.14), n)
+    t.flat_rect(yada.canvas.Rect { x: sep_x, y: z.close.y + 8.0, l: 1.0, h: 12.0 }, 0.0, sep_c, sep_c)
+    let nav_active = 1.0 - yada.curves.sat(s.capture.x)
+    let can_up = yada.curves.sat(s.place.x) * nav_active
+    let last_line = if s.lines.len() > 1 { (s.lines.len() - 1).to_f32() } else { 0.0 }
+    let can_down = yada.curves.sat(last_line - s.place.x) * nav_active
+    let down_r = yada.canvas.Rect { x: sep_x - 10.0 - UD_W, y: z.close.y + 5.0, l: UD_W, h: KEY_H }
+    let up_r = yada.canvas.Rect { x: down_r.x - 4.0 - UD_W, y: z.close.y + 5.0, l: UD_W, h: KEY_H }
+    keycap(mut t, "↑", up_r, glyph(10.0), false, n, 0.34 + 0.56 * can_up, yada.curves.sat(s.up.x))
+    keycap(mut t, "↓", down_r, glyph(10.0), false, n, 0.34 + 0.56 * can_down, yada.curves.sat(s.down.x))
 
     // The ingot goes down to the buttons when a line unfolds: it is where Enter acts.
     let down: f32 = 0.0
@@ -240,8 +318,8 @@ pub fn draw(e: yada.state.State, th: yada.themes.Theme, mut t: yada.canvas.Canva
     for i in 0..s.lines.len() {
         // Off the ingot, the panel's ink; on it, the inverse ink.
         let k = yada.curves.sat(1.0 - std.f32.abs(s.place.x - i.to_f32()) * 1.4) * yada.curves.sat(1.0 - 2.5 * down)
-        line(e, mut t, s.lines[i], z.lines[i], z.options[i], n, 1.0 - k, 0.35)
-        line(e, mut t, s.lines[i], z.lines[i], z.options[i], 1.0 - n, k, 1.0)
+        line(e, mut t, s.lines[i], z.lines[i], z.options[i], n, 1.0 - k, 0.35, false)
+        line(e, mut t, s.lines[i], z.lines[i], z.options[i], 1.0 - n, k, 1.0, true)
         unfold(e, mut t, s.lines[i], z.lines[i], c)
     }
     // Still when nothing moves: its time is that of the gestures.

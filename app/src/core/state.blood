@@ -67,6 +67,9 @@ pub struct Settings {
     pub closed_at: Option<f64> = .None
     /// A dictation started: the window goes away at once, wherever its closing was.
     pub hurried_at: Option<f64> = .None
+    /// Last moves up or down: the matching header keycap dips briefly without ever jumping.
+    pub up: yada.curves.Spring = yada.curves.Spring {}
+    pub down: yada.curves.Spring = yada.curves.Spring {}
 }
 
 /// Seconds since the window started its own way out; negative if it is not leaving, or only making room.
@@ -153,6 +156,8 @@ pub fn Settings.open(move lines: Vec<Line>, t: f64) -> Settings {
     let s = Settings { lines: move lines, opened_at: t }
     s.capture.align(0.0, t)
     s.place.align(0.0, t)
+    s.up.align(0.0, t)
+    s.down.align(0.0, t)
     for i in 0..s.lines.len() {
         for k in 0..s.lines[i].marks.len() { s.lines[i].marks[k].t = t }
         s.lines[i].fold.amount.align(0.0, t)
@@ -171,6 +176,8 @@ priv fn Settings.advance(mut s: Settings, t: f64) {
     s.capture.target = if s.capturing { 1.0 } else { 0.0 }
     s.place.advance(t, 0.3, 0.86)
     s.place.target = s.focus.to_f32()
+    s.up.advance(t, 0.24, 1.0)
+    s.down.advance(t, 0.24, 1.0)
     for i in 0..s.lines.len() {
         s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 }
         s.lines[i].fold.amount.advance(t, 0.34, 1.0)
@@ -187,7 +194,7 @@ priv fn Settings.advance(mut s: Settings, t: f64) {
 
 priv fn Settings.animated(s: Settings, t: f64) -> bool {
     // Waiting for keys, the line breathes.
-    if s.capturing || s.capture.animated() || s.place.animated() || s.closed_at.is_some() || t - s.opened_at < 0.5 { return true }
+    if s.capturing || s.capture.animated() || s.place.animated() || s.up.animated() || s.down.animated() || s.closed_at.is_some() || t - s.opened_at < 0.5 { return true }
     for l in s.lines {
         for m in l.values { if t - m.a < 0.5 { return true } }
         for m in l.marks { if m.animated() { return true } }
