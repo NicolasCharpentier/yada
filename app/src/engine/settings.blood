@@ -87,5 +87,5 @@ pub fn Settings.files(r: Settings) -> Vec<str> { [r.preview.clone(), r.final.clo
 pub fn Settings.missed(r: Settings) -> str needs { yada.engine.Native } {
     let a = yada.engine.Native.exists(r.preview) == 0
     let f = yada.engine.Native.exists(r.final) == 0
-    if a && f { "Modèles introuvables" } else if a { "Modèle d'aperçu introuvable" } else if f { "Modèle final introuvable" } else { "" }
+    if a && f { "Speech models not found" } else if a { "Preview model not found" } else if f { "Final model not found" } else { "" }
 }

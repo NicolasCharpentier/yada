@@ -15,14 +15,14 @@ priv fn press(mut s: Session, k: ui.KeyIn, t: f64) needs { yada.canvas.Native } 
 test "shortcut: what is refused, and why" {
     assert yada.shortcut.problem("ctrl+alt+k2", "⌃⌥D") == ""
     assert yada.shortcut.problem("cmd+k2", "⌘D") == ""
-    assert yada.shortcut.problem("alt+k49", "⌥Espace") == ""
+    assert yada.shortcut.problem("alt+k49", "⌥Space") == ""
     assert yada.shortcut.problem("k96", "F5") == ""
     assert yada.shortcut.problem("shift+k96", "⇧F5") == ""
-    assert yada.shortcut.problem("k2", "D").starts_with("Ajoute")
-    assert yada.shortcut.problem("shift+k2", "⇧D").starts_with("Ajoute")
-    assert yada.shortcut.problem("cmd+k8", "⌘C").contains("partout")
+    assert yada.shortcut.problem("k2", "D").starts_with("Add")
+    assert yada.shortcut.problem("shift+k2", "⇧D").starts_with("Add")
+    assert yada.shortcut.problem("cmd+k8", "⌘C").contains("everywhere")
     // The key Yada pastes with, whatever it is called.
-    assert yada.shortcut.problem("cmd+k9", "⌘K").contains("partout")
+    assert yada.shortcut.problem("cmd+k9", "⌘K").contains("everywhere")
     assert yada.shortcut.problem("shift+cmd+k8", "⇧⌘C") == ""
 }
 
@@ -58,10 +58,10 @@ test "settings: refused, given up, taken, keyboard lost" {
         // Refused: the capture goes on.
         s.captured("k2", "D", true, 2.2)
         assert s.state.settings.capturing && s.take().is_empty()
-        assert s.state.settings.value(SHORTCUT).starts_with("Ajoute")
+        assert s.state.settings.value(SHORTCUT).starts_with("Add")
         // It stays while the fingers leave the keys, then gives way to the next ones.
         s.captured("", "", false, 2.25)
-        assert s.state.settings.value(SHORTCUT).starts_with("Ajoute")
+        assert s.state.settings.value(SHORTCUT).starts_with("Add")
         s.captured("alt", "⌥", false, 2.4)
         assert s.state.settings.value(SHORTCUT) == "⌥"
         s.captured("", "", false, 2.45)
@@ -119,18 +119,18 @@ test "settings: arrows move and choose, the choice applies at once" {
         press(mut s, .Down, 2.0)
         assert s.state.settings.focus == APPEARANCE
         press(mut s, .Backspace, 2.1)
-        assert s.take().is_empty() && s.state.settings.value(APPEARANCE) == "Auto (clair)"
+        assert s.take().is_empty() && s.state.settings.value(APPEARANCE) == "Auto (light)"
         // What macOS does shows at once, without touching the choice.
         s.set_macos(true, 2.1)
-        assert s.take().is_empty() && s.state.settings.value(APPEARANCE) == "Auto (sombre)"
+        assert s.take().is_empty() && s.state.settings.value(APPEARANCE) == "Auto (dark)"
         press(mut s, .Right, 2.2)
         press(mut s, .Right, 2.3)
         assert s.take() == [Order.SetAppearance { a: .Light }, Order.SetAppearance { a: .Dark }]
-        assert s.state.settings.value(APPEARANCE) == "Sombre"
+        assert s.state.settings.value(APPEARANCE) == "Dark"
         s.set_macos(false, 2.4)
-        assert s.state.settings.value(APPEARANCE) == "Sombre"
+        assert s.state.settings.value(APPEARANCE) == "Dark"
         press(mut s, .Enter, 2.5)
-        assert s.take() == [Order.SetAppearance { a: .System }] && s.state.settings.value(APPEARANCE) == "Auto (clair)"
+        assert s.take() == [Order.SetAppearance { a: .System }] && s.state.settings.value(APPEARANCE) == "Auto (light)"
         // Kept from one opening to the next.
         press(mut s, .Right, 2.6)
         press(mut s, .Escape, 2.7)
@@ -187,7 +187,7 @@ test "settings: closed, the keyboard goes back at once and the window leaves in 
         for th in yada.themes.all() {
             let s = opened()
             s.key(.Escape, ui.Mods {}, th.setting(s.state), 2.0)
-            assert s.take() == [Order.Keyboard { is_active: false }]
+            assert s.take() == [Order.Keyboard { is_active: false }, Order.Prune]
             let out = th.cadence().settings_out.to_f64()
             s.advance(2.0 + out - 0.02, th.setting(s.state))
             assert s.state.view is .Settings
@@ -210,6 +210,103 @@ test "settings: closed, the keyboard goes back at once and the window leaves in 
         let s = opened()
         s.toggle(2.0)
         assert s.state.settings.leaving(2.1) < 0.0
+    }
+}
+
+priv fn down(mut s: Session, n: u64, t: f64) needs { yada.canvas.Native } { for i in 0..n { press(mut s, .Down, t) } }
+
+test "settings: open at login, macOS has the last word" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        down(mut s, LOGIN, 1.5)
+        press(mut s, .Right, 2.0)
+        assert s.take() == [Order.SetLogin { is_active: true }] && s.state.settings.value(LOGIN) == "No"
+        s.set_login(.Pending, 2.0)
+        assert s.state.settings.value(LOGIN) == "To allow in System Settings"
+        s.set_login(.On, 2.5)
+        assert s.state.settings.value(LOGIN) == "Yes"
+        press(mut s, .Left, 3.0)
+        assert s.take() == [Order.SetLogin { is_active: false }]
+    }
+}
+
+test "settings: dictations are only deleted once the window is closed" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        down(mut s, HISTORY, 1.5)
+        assert s.state.settings.value(HISTORY) == "Kept 30 days"
+        press(mut s, .Left, 2.0)
+        assert s.state.settings.value(HISTORY) == "Not kept"
+        assert s.take() == [Order.SetRetention { r: .Never }]
+        press(mut s, .Left, 2.1)
+        assert s.take() == [Order.SetRetention { r: .Forever }]
+        press(mut s, .Escape, 2.2)
+        assert s.take().contains(Order.Prune)
+    }
+}
+
+test "settings: the models unfold, and show where they are" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        assert s.state.settings.value(MODELS) == "3.1 GB on this Mac"
+        down(mut s, MODELS, 1.5)
+        press(mut s, .Enter, 2.0)
+        assert s.state.settings.lines[MODELS].fold.open
+        // Escape folds it back, and does not close the window.
+        press(mut s, .Escape, 2.1)
+        assert !s.state.settings.lines[MODELS].fold.open && s.state.settings.closed_at.is_none()
+        press(mut s, .Enter, 2.2)
+        press(mut s, .Left, 2.3)
+        press(mut s, .Enter, 2.4)
+        assert s.take().contains(Order.ShowModels) && s.state.settings.closed_at.is_some()
+        s = opened()
+        s.installed = false
+        s.download = .Some(yada.contracts.Download { done: 1.2, total: 3.1 })
+        s.advance(1.1, yada.themes.Theme.Base.setting(s.state))
+        assert s.state.settings.value(MODELS) == "1.2 of 3.1 GB"
+    }
+}
+
+test "settings: uninstalling takes two choices, and happens once the window is gone" {
+    provide { yada.canvas.Native } {
+        let s = opened()
+        down(mut s, UNINSTALL, 1.5)
+        // Enter twice, or a move elsewhere: nothing.
+        press(mut s, .Enter, 2.0)
+        press(mut s, .Enter, 2.1)
+        press(mut s, .Enter, 2.2)
+        press(mut s, .Left, 2.3)
+        press(mut s, .Up, 2.4)
+        assert !s.uninstalling && !s.state.settings.lines[UNINSTALL].fold.open
+        press(mut s, .Down, 2.5)
+        press(mut s, .Enter, 2.6)
+        assert s.state.settings.lines[UNINSTALL].fold.pick == 0
+        press(mut s, .Left, 2.7)
+        press(mut s, .Enter, 2.8)
+        assert s.uninstalling && !s.take().contains(Order.Uninstall)
+        // No dictation nor window comes in between.
+        s.toggle(2.9)
+        s.show_settings(2.9)
+        s.show_permissions(2.9)
+        assert s.state.phase is .Idle && s.state.settings.closed_at.is_some()
+        s.advance(4.0, yada.themes.Theme.Base.setting(s.state))
+        assert s.state.view is .Nothing && s.take().contains(Order.Uninstall)
+    }
+    // With the mouse, in every theme.
+    provide { yada.canvas.Native } {
+        for th in yada.themes.all() {
+            let s = opened()
+            let z = th.setting(s.state).settings_zones
+            assert z.buttons[UNINSTALL].is_empty()
+            let head = z.lines[UNINSTALL]
+            s.mouse(.Pressed, head.x + 40.0, head.y + 10.0, 1, false, th.setting(s.state), 2.0)
+            for i in 0..60 { s.advance(2.0 + i.to_f64() / 60.0, th.setting(s.state)) }
+            let z = th.setting(s.state).settings_zones
+            let b = z.buttons[UNINSTALL][1]
+            assert z.buttons[UNINSTALL].len() == 2 && b.y + b.h <= z.card.y + z.card.h && b.y >= z.lines[UNINSTALL].y + z.lines[UNINSTALL].h
+            s.mouse(.Pressed, b.x + 5.0, b.y + 5.0, 1, false, th.setting(s.state), 3.1)
+            assert s.uninstalling
+        }
     }
 }
 
@@ -241,7 +338,7 @@ test "settings: the microphone, unplugged then back" {
         assert s.take() == [Order.SetInput { input: airpods.clone() }]
         assert s.state.settings.value(INPUT) == "AirPods"
         s.set_inputs(plugged(["Mac"]), 2.5)
-        assert s.state.settings.value(INPUT) == "AirPods (débranché)"
+        assert s.state.settings.value(INPUT) == "AirPods (unplugged)"
         assert s.input == airpods && s.take().is_empty()
         s.set_inputs(plugged(["Mac", "Autre", "AirPods"]), 3.0)
         assert s.state.settings.value(INPUT) == "AirPods" && s.state.settings.lines[INPUT].chosen == 3
@@ -283,6 +380,12 @@ test "preferences: round trip, defaults, unreadable or unknown content" {
         assert yada.preferences.load(f).shortcut == "alt+k49"
         std.sys.Fs.write_atomic(f, "{\"shortcut\":\"alt+k3\",\"later\":1}")?
         assert yada.preferences.load(f).shortcut == "alt+k3"
+        assert yada.preferences.load(f).retention() is .Month
+        for r in RETENTIONS {
+            let p = yada.preferences.Preferences {}
+            p.set_retention(r)
+            assert p.retention() == r
+        }
         let p = yada.preferences.Preferences {}
         p.set_look(.Dark)
         yada.preferences.store(f, p)?

@@ -9,7 +9,7 @@ pub layer Fake: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
     fn choose_input(id: str) { Native.choose_input(id) }
     fn accessibility() -> bool { true }
     fn request_accessibility() {}
-    fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Factice" } }
+    fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Fake" } }
     fn copy(text: str) -> bool {
         yada.bridge.log("fake: copy of \"$text\"")
         true
@@ -18,6 +18,12 @@ pub layer Fake: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
     fn hold(d: yada.contracts.Dictation) {}
     fn last(i: u64) -> Option<str> { .None }
     fn menu(m: yada.contracts.MenuState) { Native.menu(compose_menu(m, [])) }
+    fn login() -> yada.contracts.Login { .Off }
+    fn set_login(is_active: bool) {}
+    fn retain(r: yada.contracts.Retention) {}
+    fn prune() {}
+    fn show(path: str) {}
+    fn uninstall() -> bool { false }
     fn shortcut(combination: str) -> str { lay(combination) }
     fn label(combination: str) -> str { label(combination) }
     fn capture(is_active: bool) { yada.bridge.Panel.capture(if is_active { 1 } else { 0 }) }
@@ -32,12 +38,18 @@ pub layer Headless: yada.contracts.System needs { Native, yada.bridge.Panel, yad
     fn choose_input(id: str) { Native.choose_input(id) }
     fn accessibility() -> bool { true }
     fn request_accessibility() {}
-    fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Essai" } }
+    fn locate() -> yada.contracts.Locating { yada.contracts.Locating { x: 420.0, y: 320.0, h: 18.0, field: true, app: "Trial" } }
     fn copy(text: str) -> bool { true }
     fn paste(text: str, delay_ms: u32) {}
     fn hold(d: yada.contracts.Dictation) {}
     fn last(i: u64) -> Option<str> { .None }
     fn menu(m: yada.contracts.MenuState) {}
+    fn login() -> yada.contracts.Login { .Off }
+    fn set_login(is_active: bool) {}
+    fn retain(r: yada.contracts.Retention) {}
+    fn prune() {}
+    fn show(path: str) {}
+    fn uninstall() -> bool { false }
     fn shortcut(combination: str) -> str { lay(combination) }
     fn label(combination: str) -> str { label(combination) }
     fn capture(is_active: bool) { yada.bridge.Panel.capture(if is_active { 1 } else { 0 }) }

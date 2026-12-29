@@ -51,6 +51,38 @@ pub fn add_history(folder: str, e: Entry) needs { std.sys.Fs } fails { std.sys.I
     std.sys.Fs.write_all(fd, line)?
 }
 
+/// Deletes the dictations from before `since` (Unix seconds). A line that cannot be read follows the one
+/// before it. The file is replaced at once, and stays readable by the user only.
+pub fn prune_history(folder: str, since: u64) needs { std.sys.Fs } fails { std.sys.IoError, std.Malformed } {
+    let file_path = "$folder/historique.jsonl"
+    if !std.sys.Fs.exists(file_path)? { return }
+    let limit = timestamp_text(since)
+    let all = std.sys.Fs.read_text(file_path)?
+    let o: Vec<str> = []
+    let kept = true
+    let gone = false
+    for l in all.split("\n") {
+        // ISO dates sort like text.
+        let e: Option<Entry> = try { .Some(std.json.decode<Entry>(l)?) } catch { std.json.Bad { .. } => .None }
+        if e is .Some(x) { kept = x.ts >= limit }
+        if kept { o.push(l.clone()) } else { gone = true }
+    }
+    if !gone { return }
+    let fresh = "$file_path.new"
+    let fd = std.sys.Fs.open_mode_os(std.path.OsPath.from_str(fresh), .Truncate, 0o600)?
+    {
+        defer std.sys.Fs.close_quiet(move fd)
+        std.sys.Fs.write_all(fd, std.text.join(o, "\n"))?
+        std.sys.Fs.sync(fd, .Stable)?
+    }
+    std.sys.Fs.rename(fresh, file_path)?
+}
+
+/// Nothing is kept any more.
+pub fn forget(folder: str) needs { std.sys.Fs } fails { std.sys.IoError } {
+    for name in ["historique.jsonl", "historique.jsonl.new", "dernieres-dictees.json"] { if std.sys.Fs.exists("$folder/$name")? { std.sys.Fs.remove("$folder/$name")? } }
+}
+
 priv fn ends_with_newline(file_path: str) -> bool needs { std.sys.Fs } fails { std.sys.IoError } {
     let fd = std.sys.Fs.open(file_path, .Read)?
     defer std.sys.Fs.close_quiet(move fd)

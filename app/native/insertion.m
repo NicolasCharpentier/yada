@@ -11,8 +11,8 @@ static const double BEFORE_RESTORE = 0.200;
 // Longest wait for the panel to go away when it has had the keyboard.
 static const double MAX_WITHDRAWAL = 0.600;
 
-static NSString *const NO_PERMISSION = @"Insertion impossible : Yada n'a pas la permission Accessibilité. Autorise-la dans Réglages Système > Confidentialité et sécurité > Accessibilité.";
-static NSString *const SECURE_INPUT = @"Insertion impossible : la saisie sécurisée est active, probablement un champ de mot de passe. macOS bloque alors toute frappe simulée.";
+static NSString *const NO_PERMISSION = @"Can’t insert: Yada is not allowed to use Accessibility. Turn it on in System Settings > Privacy & Security > Accessibility.";
+static NSString *const SECURE_INPUT = @"Can’t insert: secure input is on, probably a password field. macOS then blocks simulated keys.";
 
 static NSString *text_of(const uint8_t *p, size_t n) { return [[NSString alloc] initWithBytes:p length:n encoding:NSUTF8StringEncoding] ?: @""; }
 static void sleep_until(double t) { double d = t - yp_now(); if (d > 0) usleep((useconds_t)(d * 1e6)); }
@@ -48,7 +48,7 @@ static NSPasteboardItem *element(NSString *text, BOOL ephemeral) {
 static NSString *cmd_v(void) {
     // Private source: a modifier still held down (Shift, Ctrl, Option) is not added.
     CGEventSourceRef s = CGEventSourceCreate(kCGEventSourceStatePrivate);
-    if (!s) return @"Impossible de créer la source d'événements clavier.";
+    if (!s) return @"Can’t create the keyboard event source.";
     NSString *error = nil;
     for (int bottom = 1; bottom >= 0 && !error; bottom--) {
         CGEventRef e = CGEventCreateKeyboardEvent(s, kVK_ANSI_V, bottom);
@@ -57,7 +57,7 @@ static NSString *cmd_v(void) {
             CGEventPost(kCGHIDEventTap, e);
             CFRelease(e);
         } else {
-            error = @"Impossible de créer l'événement Cmd+V.";
+            error = @"Can’t create the Cmd+V event.";
         }
         if (bottom) usleep(2000);
     }
@@ -71,7 +71,7 @@ static NSString *paste_into(NSPasteboard *b, NSString *text, void (^before)(void
     NSArray *kept = back_up(b);
     if (!write_items(b, @[element(text, YES)])) {
         write_items(b, kept);
-        return @"Impossible d'écrire le texte dans le presse-papiers.";
+        return @"Can’t write the text to the clipboard.";
     }
     NSInteger written = b.changeCount;
     before();

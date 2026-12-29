@@ -29,7 +29,7 @@ const FADE: f32 = 0.24
 
 priv fn title() -> yada.canvas.Typeface { yada.themes.gallium.settings.avenir(17.0, 600.0) }
 priv fn name() -> yada.canvas.Typeface { yada.themes.gallium.settings.avenir(14.5, 600.0) }
-priv fn help() -> yada.canvas.Typeface { yada.themes.gallium.settings.avenir(12.0, 500.0) }
+pub fn help() -> yada.canvas.Typeface { yada.themes.gallium.settings.avenir(12.0, 500.0) }
 priv fn typed() -> yada.canvas.Typeface { yada.themes.gallium.settings.avenir(14.5, 500.0) }
 
 priv fn card(e: yada.state.State) -> yada.canvas.Rect {
@@ -40,7 +40,7 @@ priv fn card(e: yada.state.State) -> yada.canvas.Rect {
     yada.canvas.Rect { x: if k > 0.0 { yada.curves.lerp(x, aside, k) } else { x }, y: std.f32.round(std.f32.max((e.h - HEIGHT) * 0.32, 12.0)), l: 2.0 * HALF_W, h: HEIGHT }
 }
 
-priv fn button(word: str, right: f32, y: f32) -> yada.canvas.Rect needs { yada.canvas.Native } {
+pub fn button(word: str, right: f32, y: f32) -> yada.canvas.Rect needs { yada.canvas.Native } {
     let l = std.f32.round(yada.canvas.measure(word, yada.themes.gallium.settings.option()) + 2.0 * WORD_PAD)
     yada.canvas.Rect { x: right - l, y: y, l: l, h: BUTTON_H }
 }
@@ -72,7 +72,7 @@ pub fn zones(e: yada.state.State) -> yada.contracts.PermissionsZones needs { yad
     }
 }
 
-priv fn paragraph(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas.Typeface, lh: f32, width: f32, lines: u64, depth: f32, o: f32, n: f32) needs { yada.canvas.Native } {
+pub fn paragraph(mut t: yada.canvas.Canvas, s: str, x: f32, y: f32, p: yada.canvas.Typeface, lh: f32, width: f32, lines: u64, depth: f32, o: f32, n: f32) needs { yada.canvas.Native } {
     if o <= 0.0 || s.is_empty() { return }
     let d = yada.canvas.cut_text(s, p, width)
     // Too long: the end is what was just said.
@@ -110,7 +110,7 @@ priv fn row(mut t: yada.canvas.Canvas, c: yada.canvas.Rect, y: f32, called: str,
 }
 
 /// The words of a button, dark or light with what is under them. `o`: opacity.
-priv fn word(e: yada.state.State, mut t: yada.canvas.Canvas, s: str, b: yada.canvas.Rect, chosen: f32, o: f32) needs { yada.canvas.Native } {
+pub fn word(e: yada.state.State, mut t: yada.canvas.Canvas, s: str, b: yada.canvas.Rect, chosen: f32, o: f32) needs { yada.canvas.Native } {
     let p = yada.themes.gallium.settings.option()
     let x = yada.words.half(b.x + (b.l - yada.canvas.measure(s, p)) * 0.5)
     yada.themes.gallium.settings.engrave(mut t, s, x, b.y + 5.0, p, 20.0, 0.8, o * (1.0 - chosen), e.dark)

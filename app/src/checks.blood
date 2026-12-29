@@ -79,7 +79,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         p.a = t + 1.2
     } else if p.stage == 5 {
         p.say("Enter → sending then withdrawal (${e.phase}), keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
-        p.say("“Réglages…” in the menu", yada.system.Native.menu_click("settings") != 0)
+        p.say("“Settings…” in the menu", yada.system.Native.menu_click("settings") != 0)
         p.a = t + 0.8
     } else if p.stage == 6 {
         p.say("settings open, on ${s.shortcut}", e.view is .Settings && e.settings.value(0) == s.shortcut)
@@ -123,7 +123,7 @@ pub fn Checks.advance(mut p: Checks, s: yada.session.Session, host: u64, t: f64)
         yada.bridge.Panel.simulated_click(host, z.x + z.l * 0.5, z.y + z.h * 0.5)
         p.a = t + 0.8
     } else {
-        p.say("click on “Fermer” → closed, keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
+        p.say("click on “Close” → closed, keyboard released", e.phase is .Idle && yada.bridge.Panel.has_keyboard(host) == 0)
         return p.finish()
     }
     false

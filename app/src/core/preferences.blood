@@ -12,6 +12,20 @@ pub struct Preferences {
     pub appearance: str = ""
     /// Id of the theme; one that no longer exists gives the default.
     pub theme: str = ""
+    /// "forever" or "never"; anything else: 30 days.
+    pub history: str = ""
+}
+
+pub fn Preferences.retention(p: Preferences) -> yada.contracts.Retention {
+    if p.history == "forever" { .Forever } else if p.history == "never" { .Never } else { .Month }
+}
+
+pub fn Preferences.set_retention(mut p: Preferences, r: yada.contracts.Retention) {
+    p.history = match r {
+        .Month => ""
+        .Forever => "forever"
+        .Never => "never"
+    }
 }
 
 pub fn Preferences.look(p: Preferences) -> yada.contracts.Appearance {

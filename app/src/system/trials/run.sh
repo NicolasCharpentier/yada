@@ -6,5 +6,5 @@ cd "$(dirname "$0")/../../.."
 OUTPUT="${1:-build/system-trials}"
 mkdir -p "$OUTPUT"
 clang -std=gnu23 -fobjc-arc -O1 -g -Wall -Wno-deprecated-declarations ${TRIAL_FLAGS:-} src/system/trials/trials.m -o "$OUTPUT/trials" \
-    -framework AppKit -framework Carbon -framework AVFoundation -framework ApplicationServices -framework QuartzCore
+    -framework AppKit -framework Carbon -framework AVFoundation -framework ApplicationServices -framework QuartzCore -framework ServiceManagement
 "$OUTPUT/trials" "$OUTPUT"

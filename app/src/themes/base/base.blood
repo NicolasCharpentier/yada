@@ -67,7 +67,7 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     let y = r.y + MARGIN_Y
     if e.phase is .Copied {
         let o = yada.curves.gentle(0.15, 0.3, e.age()) * f.alpha
-        yada.drawing.center("Texte copié", m.bold, mut t, f.cx, f.cy + 5.0, yada.canvas.Ink { opacity: o, ..ink(e, 1.0) })
+        yada.drawing.center("Text copied", m.bold, mut t, f.cx, f.cy + 5.0, yada.canvas.Ink { opacity: o, ..ink(e, 1.0) })
         return
     }
     let o = f.alpha * yada.curves.gentle(0.6, 1.0, f.open)
@@ -84,9 +84,9 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
         let small = yada.canvas.Typeface { size: 12.5, weight: 600.0 }
         let a = zones_in(r, f.row)
         let k = o * yada.curves.sat(f.row)
-        t.text("Annuler  esc", a.cancel.x + 8.0, a.cancel.y + 17.0, small, yada.canvas.Ink { opacity: k * 0.6, ..ink(e, 1.0) })
+        t.text("Cancel  esc", a.cancel.x + 8.0, a.cancel.y + 17.0, small, yada.canvas.Ink { opacity: k * 0.6, ..ink(e, 1.0) })
         t.flat_rect(a.validate, 8.0, yada.canvas.hex(0x3B82F6, k), yada.canvas.hex(0x2563EB, k))
-        let what = if e.target.is_some() { "Insérer  ↵" } else { "Copier  ↵" }
+        let what = if e.target.is_some() { "Insert  ↵" } else { "Copy  ↵" }
         yada.drawing.center(what, small, mut t, a.validate.x + a.validate.l * 0.5, a.validate.y + 17.0, yada.canvas.Ink { opacity: k, ..yada.canvas.Ink.plain(yada.canvas.hex(0xFFFFFF)) })
     }
 }
@@ -164,20 +164,32 @@ priv fn foot(e: yada.state.State, mut t: yada.canvas.Canvas, r: yada.canvas.Rect
 
 const LINE_H: f32 = 48.0
 
+const PART_H: f32 = 60.0
+
+priv fn fold_height(l: yada.state.Line) -> f32 { l.fold.parts.len().to_f32() * PART_H + 44.0 }
+
 pub fn settings_zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     let h = 76.0 + LINE_H * e.settings.lines.len().to_f32()
+    for l in e.settings.lines { h += fold_height(l) * l.fold.amount.x }
     let c = yada.canvas.Rect { x: (e.l - CARD_W) * 0.5, y: (e.h - h) * 0.42, l: CARD_W, h: h }
     let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - 92.0, y: c.y + 22.0, l: 72.0, h: 28.0 } }
+    let y = c.y + 62.0
     for i in 0..e.settings.lines.len() {
-        let r = yada.canvas.Rect { x: c.x + 20.0, y: c.y + 62.0 + i.to_f32() * LINE_H, l: c.l - 40.0, h: LINE_H - 8.0 }
+        let r = yada.canvas.Rect { x: c.x + 20.0, y: y, l: c.l - 40.0, h: LINE_H - 8.0 }
         let o: Vec<yada.canvas.Rect> = []
         if !e.settings.lines[i].options.is_empty() {
             // The right half goes forward, the left arrow back.
-            o.push(yada.canvas.Rect { x: r.x + 100.0, y: r.y, l: 30.0, h: r.h })
-            o.push(yada.canvas.Rect { x: r.x + 130.0, y: r.y, l: r.l - 130.0, h: r.h })
+            o.push(yada.canvas.Rect { x: r.x + 128.0, y: r.y, l: 30.0, h: r.h })
+            o.push(yada.canvas.Rect { x: r.x + 158.0, y: r.y, l: r.l - 158.0, h: r.h })
         }
+        let l = e.settings.lines[i]
+        let b: Vec<yada.canvas.Rect> = []
+        // What unfolds is above its buttons.
+        if l.fold.open { for k in 0..l.fold.actions.len() { b.push(yada.canvas.Rect { x: r.x + r.l - 130.0 * (k + 1).to_f32(), y: y + LINE_H + fold_height(l) - 40.0, l: 122.0, h: 30.0 }) } }
+        y += LINE_H + fold_height(l) * l.fold.amount.x
         z.lines.push(r)
         z.options.push(move o)
+        z.buttons.push(move b)
     }
     z
 }
@@ -191,7 +203,7 @@ pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yad
     if a <= 0.0 { return }
     let background = yada.canvas.hex(0xF7F8FA, a).to(yada.canvas.hex(0x1B1D23, a), e.dark)
     t.flat_rect(c, 22.0, background, background, 1.0, yada.canvas.hex(0x808898, 0.35 * a))
-    t.text("Réglages", c.x + 24.0, c.y + 42.0, yada.canvas.Typeface { size: 20.0, weight: 700.0 }, ink(e, a))
+    t.text("Settings", c.x + 24.0, c.y + 42.0, yada.canvas.Typeface { size: 20.0, weight: 700.0 }, ink(e, a))
     let p = yada.canvas.Typeface { size: 14.5, weight: 600.0 }
     for i in 0..s.lines.len() {
         let r = z.lines[i]
@@ -207,7 +219,19 @@ pub fn draw_settings(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yad
             if s.lines[i].icons { for k in 0..s.lines[i].options.len() { if yada.themes.from_id(s.lines[i].options[k]) is .Some(th) { th.icon(z.lines[i].x + z.lines[i].l - 26.0, z.lines[i].y + 20.0, 10.0, a * yada.curves.sat(s.lines[i].marks[k].x), 0.0, e.dark, mut t) } } }
         }
     }
-    yada.drawing.center("Fermer", small, mut t, z.close.x + z.close.l * 0.5, z.close.y + 18.0, ink(e, a))
+    for i in 0..s.lines.len() {
+        let l = s.lines[i]
+        let o = a * yada.curves.gentle(0.4, 1.0, l.fold.amount.x)
+        if o <= 0.0 { continue }
+        let x = z.lines[i].x + 16.0
+        for k in 0..l.fold.parts.len() {
+            let y = z.lines[i].y + LINE_H + k.to_f32() * PART_H
+            t.text("${l.fold.parts[k].name}  ${l.fold.parts[k].value}", x, y + 14.0, p, ink(e, o))
+            let _ = yada.drawing.paragraph(l.fold.parts[k].says, small, 16.0, z.lines[i].l - 32.0, mut t, x, y + 20.0, ink(e, 0.7 * o))
+        }
+        for k in 0..z.buttons[i].len() { yada.drawing.center(l.fold.actions[k], p, mut t, z.buttons[i][k].x + 61.0, z.buttons[i][k].y + 20.0, ink(e, o * if l.fold.pick == k { 1.0 } else { 0.5 })) }
+    }
+    yada.drawing.center("Close", small, mut t, z.close.x + z.close.l * 0.5, z.close.y + 18.0, ink(e, a))
 }
 
 pub fn icon(x: f32, y: f32, size: f32, k: f32, time: f32, night: f32, mut t: yada.canvas.Canvas) {

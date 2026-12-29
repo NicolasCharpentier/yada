@@ -12,7 +12,7 @@ const SPEECH_SILENCE_S: f64 = 0.2
 const PER_DICTATION: u64 = 1000000
 /// Dictation over and final model still not loaded after this delay: the preview's text will do.
 pub const FINAL_MAX_S: f64 = 8.0
-const PREVIEW_UNREADABLE: str = "Modèle d'aperçu illisible"
+const PREVIEW_UNREADABLE: str = "Preview model unreadable"
 
 /// What the worker receives. `generation` numbers the dictations, `batch` the loads.
 @derive(Eq, Show)
@@ -199,7 +199,7 @@ priv fn Worker.loaded(mut o: Worker, preview: bool, error: str, t: f64) {
         o.say(.Failure { message: PREVIEW_UNREADABLE })
         return
     }
-    o.say(.Error { message: "Modèle final illisible : aperçu seul" })
+    o.say(.Error { message: "Final model unreadable: preview only" })
     if !o.d.active() {
         o.let_go()
         return
@@ -277,9 +277,9 @@ pub fn Worker.process(mut o: Worker, move m: Msg, t: f64) {
             o.publish()
             o.check(t)
         }
-        .PreviewError { generation, error } => if generation == g && g != 0 { o.say(.Error { message: "Aperçu : $error" }) }
+        .PreviewError { generation, error } => if generation == g && g != 0 { o.say(.Error { message: "Preview: $error" }) }
         .BlockDone { generation, block, res } => if generation == g && g != 0 {
-            if res is .Err(e) { o.say(.Error { message: "Modèle final : $e" }) }
+            if res is .Err(e) { o.say(.Error { message: "Final model: $e" }) }
             o.block_done(block, if res is .Ok(s) { .Some(s.clone()) } else { .None }, t)
         }
         .PassDone { generation, pass, res } => if generation == g && g != 0 { o.pass_done(pass, move res, t) }

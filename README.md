@@ -1,12 +1,12 @@
 # Yada: Yet Another Dictation App
 
-Voice dictation for macOS, 100% local. Press Cmd+D (or the shortcut you choose), talk, and your words appear live at the bottom of
-the screen. Say "stop" to review them, or "valide" to send them straight to the app you were in.
+Voice dictation for macOS, 100% local. Press Option+Space (or the shortcut you choose), talk, and your words appear live at the
+bottom of the screen. Press it again to review them, then Enter sends them to the app you were in.
 
 - **Live text.** A streaming model shows words as you speak; a more precise one rereads each sentence.
 - **Local.** Audio and text never leave your Mac.
 - **Opinionated.** Few settings, strong defaults, keyboard first.
-- **French and English**, even mixed. The interface is moving from French to English.
+- **French and English**, even mixed. The interface is in English.
 
 > Work in progress. There is no installer yet: you build it from source, on an Apple Silicon Mac with
 > macOS 15 or later.
@@ -26,6 +26,11 @@ and 3.1 GB of disk. At first launch, Yada downloads its two models from Hugging 
 app/scripts/setup-signing.sh   # once: a local certificate, so that macOS remembers the permissions
 ./run-app.sh                   # builds, signs and launches
 ```
+
+## Uninstall
+
+Settings, then "Uninstall Yada": your dictations, settings, models and permissions are deleted, then the app
+itself. Without a window: `Yada.app/Contents/MacOS/yada --uninstall --yes`.
 
 ## What is in here
 

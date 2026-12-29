@@ -36,6 +36,7 @@ pub struct Options {
     pub welcome: bool
     /// The two model files; empty: nothing to check.
     pub models: Vec<str> = []
+    pub models_folder: str = ""
     /// Run the checks, then quit.
     pub checks: bool
     /// Gesture to try on a WAV before quitting (`yada.dictation_trial`); empty: none.
@@ -70,6 +71,9 @@ struct LiveOne {
     taps: u32
     /// The window is created inside `Runner.next`: loop without sleeping until then.
     birth: bool
+    models_folder: str
+    /// Leave for good on the next turn.
+    uninstall: bool = false
     /// Trial: never show the window.
     headless: bool = false
 }
@@ -184,9 +188,10 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
             .RequestAccessibility => yada.contracts.System.request_accessibility()
             .OpenSettings => {
                 v.session.inputs = yada.contracts.System.inputs()
+                v.session.login = yada.contracts.System.login()
                 v.session.show_settings(t)
             }
-            .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } | .SetTheme { .. } | .SetInput { .. } if demo => {}
+            .Capture { .. } | .SetShortcut { .. } | .SetAppearance { .. } | .SetTheme { .. } | .SetInput { .. } | .SetLogin { .. } | .SetRetention { .. } | .Prune | .ShowModels | .Uninstall if demo => {}
             .Capture { is_active } => {
                 yada.contracts.System.capture(is_active)
                 if !is_active { let _ = yada.contracts.System.shortcut(v.shortcut) }
@@ -203,6 +208,21 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
                 yada.bridge.log("settings: theme ${theme.id()}")
                 keep(mut v)
             }
+            .SetLogin { is_active } => {
+                yada.contracts.System.set_login(is_active)
+                let l = yada.contracts.System.login()
+                yada.bridge.log("settings: open at login $l")
+                v.session.set_login(l, t)
+            }
+            .SetRetention { r } => {
+                yada.contracts.System.retain(r)
+                v.preferences.set_retention(r)
+                yada.bridge.log("settings: history $r")
+                keep(mut v)
+            }
+            .Prune => yada.contracts.System.prune()
+            .ShowModels => yada.contracts.System.show(v.models_folder)
+            .Uninstall => { v.uninstall = true }
             .SetInput { input } => {
                 yada.contracts.System.choose_input(input.id)
                 v.preferences.mic = input.id.clone()
@@ -228,7 +248,7 @@ priv fn obey(mut v: LiveOne, host: u64, demo: bool, engine: std.sync.Channel<yad
 priv fn keep(mut v: LiveOne) needs { yada.bridge.Thread, std.sys.Fs } {
     yada.preferences.store(v.preferences_path, v.preferences) catch { std.sys.IoError { .. } => {
         yada.bridge.log("settings: write failed")
-        v.session.error = "réglages non enregistrés"
+        v.session.error = "settings not saved"
     } }
 }
 
@@ -279,12 +299,16 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
         button: false
         taps: 0
         birth: true
+        models_folder: o.models_folder.clone()
         headless: !o.trial.is_empty()
     }
     yada.contracts.System.choose_input(v.preferences.mic)
     v.session.input = yada.contracts.Input { id: v.preferences.mic.clone(), name: v.preferences.mic_name.clone() }
     v.session.theme = o.theme
     v.session.appearance = v.preferences.look()
+    v.session.retention = v.preferences.retention()
+    yada.contracts.System.retain(v.session.retention)
+    yada.contracts.System.prune()
     v.session.shortcut = yada.contracts.System.label(o.shortcut)
     v.session.mic = yada.contracts.System.mic()
     v.session.accessibility = yada.contracts.System.accessibility()
@@ -364,7 +388,10 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
             if !o.demo { v.session.permissions(yada.contracts.System.mic(), yada.contracts.System.accessibility(), t) }
             if v.session.state.view is .Permissions || !v.session.installed { find_models(mut v, o.models, false, t) }
             // A microphone plugged in or out shows up by itself.
-            if v.session.state.view is .Settings && !o.demo { v.session.set_inputs(yada.contracts.System.inputs(), t) }
+            if v.session.state.view is .Settings && !o.demo {
+                v.session.set_inputs(yada.contracts.System.inputs(), t)
+                v.session.set_login(yada.contracts.System.login(), t)
+            }
             if o.reload { let _ = yada.canvas.Native.reload() }
         }
         let gap = night_aim - v.session.state.dark
@@ -393,6 +420,7 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
                 }
                 .ShowSettings => {
                     v.session.inputs = yada.contracts.System.inputs()
+                v.session.login = yada.contracts.System.login()
                     v.session.show_settings(t)
                 }
                 .Captured { combination, whole } => v.session.captured(combination, yada.contracts.System.label(combination), whole, t)
@@ -413,6 +441,10 @@ pub fn run_loop(o: Options, engine: std.sync.Channel<yada.contracts.EngineCmd>, 
 
         v.session.advance(t, v.theme.setting(v.session.state))
         obey(mut v, host, o.demo, engine, t)
+        if v.uninstall {
+            yada.bridge.log("uninstall: ${if yada.contracts.System.uninstall() { "everything goes once Yada has quit" } else { "nothing to do here, this is not an installed app" }}")
+            quit = true
+        }
         // After the session's orders: a keyboard cancellation frees the engine first.
         yada.outlet.serve(mut outlet, v.session.state.phase is .Listening | .Dictation | .Finalizing, engine, t)
         if t < v.keyboard_until && yada.bridge.Panel.keyboard(host, 1) != 0 { v.keyboard_until = 0.0 }

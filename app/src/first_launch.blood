@@ -117,7 +117,7 @@ priv fn key(mut t: yada.canvas.Canvas, e: yada.state.State, s: str, a: f64) need
     let o = there(e.t, a - 0.25, a + 0.7)
     if o <= 0.0 { return }
     let down = there(e.t, a - 0.05, a + 0.15)
-    let r = yada.canvas.Rect { x: e.l * 0.5 + 214.0, y: e.h - 98.0 + 2.0 * down, l: 66.0, h: 50.0 }
+    let r = yada.canvas.Rect { x: e.l * 0.5 + 214.0, y: e.h - 98.0 + 2.0 * down, l: 104.0, h: 50.0 }
     window(mut t, r, 11.0, e.dark, o)
     yada.drawing.center(s, sf(20.0, 600.0), mut t, r.x + r.l * 0.5, r.y + 32.0, ink(e.dark, o))
 }
@@ -163,8 +163,8 @@ pub fn draw(e: yada.state.State, th: yada.themes.Theme, mut t: yada.canvas.Canva
             yada.drawing.center(if i == 0 { "Don’t Allow" } else { "Allow" }, sf(12.5, 550.0), mut t, b.x + b.l * 0.5, b.y + 19.5, ink(n, o))
         }
     }
-    key(mut t, e, "⌘D", START)
-    key(mut t, e, "⌘D", STOP)
+    key(mut t, e, yada.shortcut.FALLBACK_LABEL, START)
+    key(mut t, e, yada.shortcut.FALLBACK_LABEL, STOP)
     key(mut t, e, "↵", ENTER)
     pointer(e, th, mut t)
 }

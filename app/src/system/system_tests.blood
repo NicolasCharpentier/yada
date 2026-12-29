@@ -70,6 +70,36 @@ test "history: reading back, unreadable lines skipped, cut line isolated" {
     }
 }
 
+test "history: 30 days, forever, or nothing" {
+    provide { std.sys.SystemFs, std.sys.SystemEnv, std.os.Libc, yada.bridge.Thread } {
+        let d = temp_folder()?
+        let day: u64 = 86400
+        let m = std.sync.Shared.new_mutex<Recents>(Recents {})
+        defer std.sync.Shared.release_mutex(move m)
+        store(m, d, dictation(.Enter, "a", "Ancien."), TS, .Month)
+        let before = std.sys.Fs.read_text("$d/historique.jsonl")?
+        std.sys.Fs.write_atomic("$d/historique.jsonl", "${before}cut short\n")?
+        store(m, d, dictation(.Enter, "b", "Récent."), TS + 20 * day, .Month)
+        // Nothing is old enough; then forever.
+        prune(m, d, TS + 30 * day, .Month)
+        prune(m, d, TS + 400 * day, .Forever)
+        assert read_history(d, 9)?.len() == 2 && read(m).dictees.len() == 2
+        prune(m, d, TS + 31 * day, .Month)
+        let left = std.sys.Fs.read_text("$d/historique.jsonl")?
+        assert left == "${std.json.encode(entry(dictation(.Enter, "b", "Récent."), TS + 20 * day))}\n"
+        assert std.sys.Fs.stat("$d/historique.jsonl")?.mode & 0o077 == 0
+        assert load_recents(d).dictees.len() == 1 && std.sys.Fs.list(d)?.len() == 2
+        // The next one still starts on its own line.
+        store(m, d, dictation(.Enter, "c", "C."), TS + 32 * day, .Month)
+        assert read_history(d, 9)?.len() == 2
+        // Nothing on disk, but the menu keeps this session's.
+        prune(m, d, TS + 32 * day, .Never)
+        store(m, d, dictation(.Enter, "d", "D."), TS + 32 * day, .Never)
+        assert std.sys.Fs.list(d)?.is_empty() && read(m).dictees[0].texte == "D."
+        std.sys.Fs.remove_tree(d)?
+    }
+}
+
 test "recents: five at most, most recent first, never an empty text" {
     let d = Recents {}
     for i in 0..7 { assert d.add("dictée $i", i) }
@@ -118,13 +148,13 @@ test "store: both files, and memory alone if the disk refuses" {
         let base = temp_folder()?
         let m = std.sync.Shared.new_mutex<Recents>(Recents {})
         defer std.sync.Shared.release_mutex(move m)
-        store(m, "$base/d", dictation(.Enter, "un", "Un."), TS)
-        store(m, "$base/d", dictation(.Enter, "", "  "), TS)
+        store(m, "$base/d", dictation(.Enter, "un", "Un."), TS, .Month)
+        store(m, "$base/d", dictation(.Enter, "", "  "), TS, .Month)
         assert load_recents("$base/d") == Recents { dictees: [Last { ts: TS, texte: "Un." }] }
         assert read_history("$base/d", 9)?.len() == 1
         // A file where the folder should be: nothing is written, the menu keeps the text.
         std.sys.Fs.write_atomic("$base/fichier", "x")?
-        store(m, "$base/fichier", dictation(.Validated, "deux", "Deux."), TS)
+        store(m, "$base/fichier", dictation(.Validated, "deux", "Deux."), TS, .Month)
         assert read(m).dictees.len() == 2
         assert read(m).dictees[0].texte == "Deux."
         std.sys.Fs.remove_tree(base)?
@@ -158,45 +188,45 @@ priv fn state(phase: yada.contracts.Phase) -> yada.contracts.MenuState {
 
 test "menu: first line, cancelling and icon by phase" {
     let idle = compose_menu(state(.Idle), [])
-    assert idle.contains("toggle\t\tDémarrer la dictée (⇧⌘D)")
+    assert idle.contains("toggle\t\tStart dictating (⇧⌘D)")
     assert idle.contains("icon\t@\tidle")
-    assert idle.contains("settings\t\tRéglages…")
+    assert idle.contains("settings\t\tSettings…")
     assert !idle.contains("cancel")
     let listening = compose_menu(state(.Dictation), [])
-    assert listening.contains("settings\tg\tRéglages…")
-    assert listening.contains("Arrêter et éditer (⇧⌘D)")
+    assert listening.contains("settings\tg\tSettings…")
+    assert listening.contains("Stop and edit (⇧⌘D)")
     assert listening.contains("icon\t@\tlistening")
-    assert listening.contains("cancel\t\tAnnuler la dictée")
+    assert listening.contains("cancel\t\tCancel dictation")
     let end = compose_menu(state(.Finalizing), [])
-    assert end.contains("toggle\tg\tFinalisation…")
+    assert end.contains("toggle\tg\tFinishing…")
     assert end.contains("icon\t@\tprocessing")
     assert !end.contains("cancel")
     let editing = compose_menu(state(.Editing), [])
-    assert editing.contains("Reprendre la dictée (⇧⌘D)")
+    assert editing.contains("Resume dictating (⇧⌘D)")
     assert editing.contains("cancel")
 }
 
 test "menu: last dictations, permissions and error" {
     let m = state(.Idle)
-    assert !compose_menu(m, []).contains("Dernières dictées")
+    assert !compose_menu(m, []).contains("Last dictations")
     let full = compose_menu(m, ["10:00 · un", "09:00 · deux"])
-    assert full.contains("info\tg\tDernières dictées\nrecent:0\t\t10:00 · un\nrecent:1\t\t09:00 · deux\n-")
-    assert full.contains("info\tg\tAccessibilité : autorisée")
+    assert full.contains("info\tg\tLast dictations\nrecent:0\t\t10:00 · un\nrecent:1\t\t09:00 · deux\n-")
+    assert full.contains("info\tg\tAccessibility: allowed")
     // The theme is a setting, not a menu.
-    assert !full.contains("Thème") && !full.contains("-\n-")
+    assert !full.contains("Theme") && !full.contains("-\n-")
     m.accessibility = false
     m.mic = .Refused
     m.download = .Some(yada.contracts.Download { done: 1.2, total: 3.1 })
-    assert compose_menu(m, []).contains("Modèles : téléchargement, 1,2 sur 3,1 Go")
+    assert compose_menu(m, []).contains("Speech models: downloading, 1.2 of 3.1 GB")
     m.download = .None
     m.models = .Error
     m.error = "une\terreur\nsur deux lignes ${std.text.repeat("x", 80)}"
     let s = compose_menu(m, [])
-    assert s.contains("accessibility\t\tAccessibilité : requise (cliquer pour autoriser)")
-    assert s.contains("Micro : refusé (Réglages Système)")
-    assert s.contains("Modèles : erreur\n")
+    assert s.contains("accessibility\t\tAccessibility: needed (click to allow)")
+    assert s.contains("Microphone: turned off (System Settings)")
+    assert s.contains("Speech models: error\n")
     // No tab or newline in a title: they would split menu lines.
-    assert s.contains("Dernière erreur : une erreur sur deux lignes xxx")
+    assert s.contains("Last error: une erreur sur deux lignes xxx")
     assert s.contains("x…\n-")
 }
 

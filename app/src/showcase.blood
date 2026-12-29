@@ -10,36 +10,35 @@ struct Group { title: str, tiles: Vec<Tile> }
 
 /// The three windows of the first row fit on a 14-inch MacBook.
 const CARD_W: f32 = 504.0
-const CARD_H: f32 = 470.0
+const CARD_H: f32 = 520.0
 const LIVE_W: f32 = 440.0
 const LIVE_H: f32 = 270.0
 
 priv fn live(title: str, scene: str, looping: bool = false) -> Tile { Tile { title: title.clone(), scene: scene.clone(), l: LIVE_W, h: LIVE_H, looping: looping } }
-priv fn card(title: str, scene: str) -> Tile { Tile { title: title.clone(), scene: scene.clone(), l: CARD_W, h: 372.0 } }
+priv fn card(title: str, scene: str, h: f32 = 520.0) -> Tile { Tile { title: title.clone(), scene: scene.clone(), l: CARD_W, h: h } }
 priv fn page(title: str, scene: str) -> Tile { Tile { title: title.clone(), scene: scene.clone(), l: CARD_W, h: 470.0 } }
 
 priv fn groups() -> Vec<Group> {
     [
-        Group { title: "Les trois fenêtres", tiles: [
-            Tile { title: "En direct : dicter, relire, insérer", scene: "sending", l: 410.0, h: CARD_H, looping: true }
-            Tile { title: "Réglages", scene: "settings", l: 456.0, h: CARD_H }
-            Tile { title: "Première configuration", scene: "permissions", l: CARD_W, h: CARD_H }
+        Group { title: "The three windows", tiles: [
+            Tile { title: "Live: dictate, review, insert", scene: "sending", l: 410.0, h: CARD_H, looping: true }
+            Tile { title: "Settings", scene: "settings", l: 456.0, h: CARD_H }
+            Tile { title: "First setup", scene: "permissions", l: CARD_W, h: CARD_H }
         ] }
-        Group { title: "En direct, état par état", tiles: [
-            live("Écoute", "listening")
-            live("Dictée", "dictation")
-            live("Dictée longue", "long-dictation")
-            live("Relecture", "editing")
-            live("Reprise de la dictée", "resume")
-            live("Insertion directe, « valide »", "direct-send", true)
-            live("Copie, sans champ de texte", "copied", true)
-            live("Annulation", "cancellation", true)
-            live("Chargement", "loading")
-            live("Erreur", "error")
-            live("Erreur longue", "long-error")
+        Group { title: "Live, state by state", tiles: [
+            live("Listening", "listening")
+            live("Dictation", "dictation")
+            live("Long dictation", "long-dictation")
+            live("Review", "editing")
+            live("Resumed", "resume")
+            live("Copied, no text field", "copied", true)
+            live("Cancelled", "cancellation", true)
+            live("Loading", "loading")
+            live("Error", "error")
+            live("Long error", "long-error")
         ] }
-        Group { title: "Réglages, la suite", tiles: [card("Saisie d'un raccourci", "settings-capture"), card("Refusé", "settings-refused"), card("Retenu", "settings-changed"), card("Micro", "settings-mic"), card("Thème", "settings-theme"), card("Apparence", "settings-appearance"), card("Fermeture", "settings-closing")] }
-        Group { title: "Première configuration, la suite", tiles: [page("Micro refusé", "permissions-denied"), page("Accessibilité retirée", "permissions-accessibility"), page("Réglages Système ouverts", "permissions-waiting"), page("Modèles absents", "permissions-models"), page("Tout est prêt", "permissions-granted"), page("Première dictée réussie", "permissions-tried")] }
+        Group { title: "Settings, continued", tiles: [card("Typing a shortcut", "settings-capture"), card("Refused", "settings-refused"), card("Accepted", "settings-changed"), card("Microphone", "settings-mic"), card("Theme", "settings-theme"), card("Appearance", "settings-appearance"), card("Speech models", "settings-models", 700.0), card("Uninstall", "settings-uninstall", 700.0), card("Closing", "settings-closing")] }
+        Group { title: "First setup, continued", tiles: [page("Microphone refused", "permissions-denied"), page("Accessibility removed", "permissions-accessibility"), page("System Settings open", "permissions-waiting"), page("Models missing", "permissions-models"), page("All ready", "permissions-granted"), page("First dictation done", "permissions-tried")] }
     ]
 }
 
@@ -195,10 +194,10 @@ enum Msg { Keyboard, Extent { i: ui.WindowInfo }, Theme { d: i32 }, Night, Repla
 struct Model { l: f32, h: f32, scrolled: f32, focus: bool, entries: Vec<Msg>, night: bool }
 
 const ROOT: str = "showcase"
-const HELP: str = "← → thème     ↑ ↓ défiler     espace rejouer     N clair ou nuit     échap fermer"
+const HELP: str = "← → theme     ↑ ↓ scroll     space replay     N light or dark     esc close"
 
 priv fn windows(m: Model, mut sh: ui.app.Shell<Exhibit, Msg>) {
-    sh.window_with(.Showcase, "Yada, vitrine des thèmes", ui.app.WindowSpec {
+    sh.window_with(.Showcase, "Yada, theme showcase", ui.app.WindowSpec {
         kind: .Standard { initial_size: ui.app.Size { w: m.l, h: m.h }, min: .Some(ui.app.Size { w: 560.0, h: 400.0 }) }
         theme: if m.night { ui.tokens.Theme.Dark } else { ui.tokens.Theme.Light }
     })

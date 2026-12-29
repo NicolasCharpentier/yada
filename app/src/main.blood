@@ -4,9 +4,9 @@ namespace yada
 const HELP: str = """
     yada — local voice dictation for macOS
 
-      (no option)              starts the app; Cmd+D starts and stops dictation
+      (no option)              starts the app; Option+Space starts and stops dictation
       --theme ID               gallium (the default), reflet, or base, the example to start from
-      --shortcut cmd+d         for this launch only, whatever the settings window has stored
+      --shortcut alt+space     for this launch only, whatever the settings window has stored
       --dark | --light         forces the appearance
       --demo                   plays all the states in a loop, without mic or model
       --showcase               all the windows of a theme, live, in a single window
@@ -37,6 +37,7 @@ const HELP: str = """
           --after SECONDS      wait between launch and the shortcut (1)
       --outlet PORT            port of the outlet offered to other apps (9232; 0: closed; see
                                OUTLET.md). Closed by default with --demo, --fake or --wav
+      --uninstall              says what uninstalling deletes; with --yes, does it (only from Yada.app)
       --mic                    mic trial for two seconds
       --fetch-models           downloads the missing models without a window, then quits (0: all here)
     """
@@ -64,6 +65,13 @@ pub fn main() -> u8 {
         if args.contains("--transcribe") { return yada.engine.trial.transcribe(value(args, "--transcribe") ?? "", value(args, "--model") ?? "", value(args, "--final") ?? "") }
         if args.contains("--fetch-models") {
             return if yada.engine.download.fetch(yada.engine.download.settings().files()) { 0 } else { 1 }
+        }
+        if args.contains("--uninstall") {
+            if !args.contains("--yes") {
+                std.sys.Stdio.eprintln("Deletes your dictations, settings, speech models and permissions, then Yada itself. Add --yes to do it.")
+                return 2
+            }
+            return if yada.system.Native.uninstall() != 0 { 0 } else { 1 }
         }
         if args.contains("--mic") { return yada.engine.trial.mic() }
         let dark: Option<bool> = if args.contains("--dark") { .Some(true) } else if args.contains("--light") { .Some(false) } else { .None }
@@ -142,6 +150,7 @@ pub fn main() -> u8 {
             welcome: !fake
             checks: checks
             models: if fake { [] } else { move models }
+            models_folder: yada.engine.download.folder()
             trial: if wav.is_empty() { "" } else { value(args, "--trial") ?? "" }
             trial_after: real(value(args, "--after"), 1.0)
             reload: args.contains("--reload")

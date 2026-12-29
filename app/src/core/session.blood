@@ -28,6 +28,14 @@ pub enum Order {
     SetInput { input: yada.contracts.Input }
     SetAppearance { a: yada.contracts.Appearance }
     SetTheme { theme: yada.themes.Theme }
+    /// Then call `Session.set_login` back.
+    SetLogin { is_active: bool }
+    SetRetention { r: yada.contracts.Retention }
+    /// Delete the dictations that are too old.
+    Prune
+    ShowModels
+    /// Delete everything, and quit.
+    Uninstall
     /// Grab Escape for "cancel", or give it back to the target app.
     Escape { is_active: bool }
 }
@@ -56,11 +64,11 @@ const LOADING_LINGER_S: f64 = 1.2
 /// Beyond this, something is wrong and the screen says so. A cold start measures under 10 s.
 const LOADING_MAX_S: f64 = 15.0
 const MIC_MAX_S: f64 = 5.0
-const LONG_LOADING: str = "Chargement trop long · Échap pour annuler"
-const MIC_SILENT: str = "Le micro ne répond pas · Échap pour annuler"
+const LONG_LOADING: str = "Loading takes too long · Esc to cancel"
+const MIC_SILENT: str = "The microphone doesn’t answer · Esc to cancel"
 
-const MIC_REFUSED: str = "Micro refusé dans Réglages Système"
-const MODELS_MISSING: str = "Modèles introuvables"
+const MIC_REFUSED: str = "Microphone turned off in System Settings"
+const MODELS_MISSING: str = "Speech models not found"
 
 @derive(Eq, Show)
 pub struct Session {
@@ -84,6 +92,10 @@ pub struct Session {
     pub appearance: yada.contracts.Appearance = .System
     pub macos_dark: bool = false
     pub theme: yada.themes.Theme = .Gallium
+    pub login: yada.contracts.Login = .Off
+    pub retention: yada.contracts.Retention = .Month
+    /// The user said yes: once the settings are gone, so is Yada.
+    pub uninstalling: bool = false
     pub orders: Vec<Order> = []
     /// Number of the current dictation; replies for the others are ignored.
     pub dictation: u64 = 0
@@ -114,6 +126,7 @@ pub fn Session.take(mut s: Session) -> Vec<Order> { std.mem.take(mut s.orders) }
 // ---- Shortcut, menu ---------------------------------------------------------------------------
 
 pub fn Session.toggle(mut s: Session, t: f64) {
+    if s.uninstalling { return }
     match s.state.phase {
         .Idle => s.start("", t)
         // Microphone refused: the engine received nothing and would not reply.
@@ -336,7 +349,15 @@ pub fn Session.advance(mut s: Session, t: f64, r: Setting) needs { yada.canvas.N
         let now = if s.state.settings.capturing { TYPE_IT.clone() } else { s.shortcut.clone() }
         s.state.settings.write(SHORTCUT, now, t)
     }
-    if s.state.view is .Settings { if s.state.settings.closed_at is .Some(f) { if (t - f).to_f32() > r.cadence.settings_out { s.close(t) } } }
+    if s.state.view is .Settings { if s.state.settings.closed_at is .Some(f) { if (t - f).to_f32() > r.cadence.settings_out {
+        s.close(t)
+        if s.uninstalling { s.sort_out(.Uninstall) }
+    } } }
+    // The download goes on while the window is open.
+    if s.state.view is .Settings {
+        let now = s.models_here()
+        s.state.settings.write(MODELS, now, t)
+    }
     s.tell(t)
 }
 
@@ -443,7 +464,7 @@ pub fn Session.mouse(mut s: Session, what: Mouse, x: f32, y: f32, taps: u32, shi
 // ---- Setup page -------------------------------------------------------------------------------
 
 pub fn Session.show_permissions(mut s: Session, t: f64) {
-    if !(s.state.phase is .Idle) { return }
+    if !(s.state.phase is .Idle) || s.uninstalling { return }
     if s.state.view is .Permissions && s.state.permissions.closed_at.is_none() {
         s.sort_out(.Keyboard { is_active: true })
         return
@@ -567,17 +588,55 @@ const SHORTCUT: u64 = 0
 const INPUT: u64 = 1
 const THEME: u64 = 2
 const APPEARANCE: u64 = 3
+const LOGIN: u64 = 4
+const HISTORY: u64 = 5
+const MODELS: u64 = 6
+const UNINSTALL: u64 = 7
 
 /// What the shortcut line says in place of the shortcut.
-const TYPE_IT: str = "Tape ton raccourci"
-const LOST: str = "Pris par une autre app"
+const TYPE_IT: str = "Type your shortcut"
+const LOST: str = "Taken by another app"
 /// A message leaves the line after this long.
 const MESSAGE_S: f64 = 3.0
 
 /// The choice that follows macOS, and what it gives now.
 priv fn automatic(now: str) -> str { if now.is_empty() { "Auto" } else { "Auto ($now)" } }
 
-priv fn Session.looks(s: Session) -> Vec<str> { [automatic(if s.macos_dark { "sombre" } else { "clair" }), "Clair", "Sombre"] }
+priv fn Session.looks(s: Session) -> Vec<str> { [automatic(if s.macos_dark { "dark" } else { "light" }), "Light", "Dark"] }
+
+priv fn Session.logins(s: Session) -> Vec<str> { ["No", if s.login is .Pending { "To allow in System Settings" } else { "Yes" }] }
+
+/// What macOS says of it; to be called again while the settings are open.
+pub fn Session.set_login(mut s: Session, l: yada.contracts.Login, t: f64) {
+    s.login = l
+    if !(s.state.view is .Settings) { return }
+    let options = s.logins()
+    let k: u64 = if l is .Off { 0 } else { 1 }
+    let now = options[k].clone()
+    s.state.settings.lines[LOGIN].options = move options
+    s.state.settings.lines[LOGIN].chosen = k
+    s.state.settings.write(LOGIN, now, t)
+}
+
+const RETENTIONS: [yada.contracts.Retention; 3] = [.Month, .Forever, .Never]
+const KEPT: [str; 3] = ["Kept 30 days", "Kept forever", "Not kept"]
+
+/// The models, in a few words.
+priv fn Session.models_here(s: Session) -> str {
+    if s.installed { return "${yada.engine.download.weight()} on this Mac" }
+    if s.download is .Some(d) { "${yada.drawing.tenth(d.done)} of ${yada.drawing.tenth(d.total)} GB" } else { "Not on this Mac yet" }
+}
+
+priv fn Session.models_line(s: Session) -> yada.state.Line {
+    let parts = yada.engine.download.about()
+    parts.push(yada.state.Part { name: "Where they are", says: "~/${yada.engine.download.FOLDER}. They only run on this Mac: nothing you say leaves it." })
+    yada.state.Line.folding("Speech models", s.models_here(), move parts, ["Done", "Show in Finder"])
+}
+
+priv fn uninstall_line() -> yada.state.Line {
+    let parts: Vec<yada.state.Part> = [yada.state.Part { name: "Delete everything?", says: "Your dictations, your settings, the speech models (${yada.engine.download.weight()}), the permissions, and Yada itself. This can’t be undone." }]
+    yada.state.Line.folding("Uninstall Yada", "", move parts, ["Cancel", "Uninstall"])
+}
 
 /// Appearance of macOS; to be called again while the settings are open.
 pub fn Session.set_macos(mut s: Session, dark: bool, t: f64) {
@@ -603,7 +662,7 @@ priv fn Session.input_choices(s: Session) -> (Vec<yada.contracts.Input>, u64) {
     }
     if rank == 0 && !s.input.id.is_empty() {
         rank = o.len()
-        o.push(yada.contracts.Input { id: s.input.id.clone(), name: "${s.input.name} (débranché)" })
+        o.push(yada.contracts.Input { id: s.input.id.clone(), name: "${s.input.name} (unplugged)" })
     }
     (o, rank)
 }
@@ -627,7 +686,7 @@ priv fn Session.show_input(mut s: Session, t: f64) {
 }
 
 pub fn Session.show_settings(mut s: Session, t: f64) {
-    if !(s.state.phase is .Idle) || s.state.view is .Settings && s.state.settings.closed_at.is_none() { return }
+    if !(s.state.phase is .Idle) || s.uninstalling || s.state.view is .Settings && s.state.settings.closed_at.is_none() { return }
     let look: u64 = match s.appearance {
         .System => 0
         .Light => 1
@@ -644,7 +703,22 @@ pub fn Session.show_settings(mut s: Session, t: f64) {
         if themes[i] == s.theme { theme = i }
         ids.push(themes[i].id())
     }
-    s.state.settings = yada.state.Settings.open([yada.state.Line.free("Raccourci", s.shortcut), yada.state.Line.choice("Micro", names, input), yada.state.Line.icons("Thème", ids, theme), yada.state.Line.choice("Apparence", s.looks(), look)], t)
+    let kept: u64 = 0
+    let ages: Vec<str> = []
+    for i in 0..KEPT.len() {
+        if RETENTIONS[i] == s.retention { kept = i }
+        ages.push(KEPT[i].clone())
+    }
+    s.state.settings = yada.state.Settings.open([
+        yada.state.Line.free("Shortcut", s.shortcut)
+        yada.state.Line.choice("Microphone", names, input)
+        yada.state.Line.icons("Theme", ids, theme)
+        yada.state.Line.choice("Appearance", s.looks(), look)
+        yada.state.Line.choice("Open at login", s.logins(), if s.login is .Off { 0 } else { 1 })
+        yada.state.Line.choice("Dictation history", ages, kept)
+        s.models_line()
+        uninstall_line()
+    ], t)
     s.state.view = .Settings
     s.state.appeared_at = t
     s.state.t = t
@@ -670,7 +744,37 @@ priv fn Session.give_up(mut s: Session, t: f64) {
 priv fn Session.focus_on(mut s: Session, i: u64, t: f64) {
     if s.state.settings.focus == i { return }
     s.give_up(t)
+    s.fold_back()
     s.state.settings.focus = i
+}
+
+/// The focused line shows what it hides; its harmless button is the chosen one.
+priv fn Session.unfold(mut s: Session) {
+    let i = s.state.settings.focus
+    s.state.settings.lines[i].fold.open = true
+    s.state.settings.lines[i].fold.pick = 0
+}
+
+priv fn Session.fold_back(mut s: Session) { for i in 0..s.state.settings.lines.len() { s.state.settings.lines[i].fold.open = false } }
+
+/// The button `k` of the open fold.
+priv fn Session.press(mut s: Session, k: u64, t: f64) {
+    let i = s.state.settings.focus
+    s.state.settings.lines[i].fold.pick = k
+    if k == 0 {
+        s.fold_back()
+        return
+    }
+    if i == MODELS {
+        // The Finder opens under this window.
+        s.leave_settings(t)
+        s.sort_out(.ShowModels)
+        return
+    }
+    if i == UNINSTALL {
+        s.uninstalling = true
+        s.leave_settings(t)
+    }
 }
 
 /// Takes the option `k` of the focused line. It applies at once.
@@ -687,6 +791,17 @@ priv fn Session.choose(mut s: Session, k: u64, t: f64) {
         return
     }
     s.state.settings.lines[i].chosen = k
+    if i == LOGIN {
+        // macOS has the last word.
+        s.sort_out(.SetLogin { is_active: k == 1 })
+        return
+    }
+    if i == HISTORY {
+        s.retention = RETENTIONS[k]
+        s.state.settings.write(HISTORY, KEPT[k], t)
+        s.sort_out(.SetRetention { r: s.retention })
+        return
+    }
     if i == THEME {
         s.theme = yada.themes.selectable()[k]
         s.sort_out(.SetTheme { theme: s.theme })
@@ -711,13 +826,28 @@ priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f6
     let n = s.state.settings.lines.len()
     let options = s.state.settings.lines[i].options.len()
     let chosen = s.state.settings.lines[i].chosen
+    if s.state.settings.lines[i].fold.open {
+        let last = s.state.settings.lines[i].fold.actions.len() - 1
+        let pick = s.state.settings.lines[i].fold.pick
+        match key {
+            .Escape => s.fold_back()
+            .Left => { s.state.settings.lines[i].fold.pick = std.num.min(pick + 1, last) }
+            .Right => { s.state.settings.lines[i].fold.pick = if pick > 0 { pick - 1 } else { 0 } }
+            .Enter | .Space => s.press(pick, t)
+            .Up => if i > 0 { s.focus_on(i - 1, t) }
+            .Down => if i + 1 < n { s.focus_on(i + 1, t) }
+            .Tab => { s.state.settings.lines[i].fold.pick = (pick + 1) % (last + 1) }
+            _ => {}
+        }
+        return
+    }
     match key {
         .Escape => s.leave_settings(t)
         .Up => if i > 0 { s.focus_on(i - 1, t) }
         .Down => if i + 1 < n { s.focus_on(i + 1, t) }
         .Tab => s.focus_on(if mods.shift { (i + n - 1) % n } else { (i + 1) % n }, t)
         .Left | .Right if options > 0 => s.choose((chosen + (if key is .Left { options - 1 } else { 1 })) % options, t)
-        .Enter | .Space => if i == SHORTCUT { s.type_shortcut(t) } else { s.choose((chosen + 1) % options, t) }
+        .Enter | .Space => if i == SHORTCUT { s.type_shortcut(t) } else if options == 0 { s.unfold() } else { s.choose((chosen + 1) % options, t) }
         .Backspace | .Delete => if i == SHORTCUT && s.shortcut != yada.shortcut.FALLBACK_LABEL { s.sort_out(.SetShortcut { combination: yada.shortcut.FALLBACK.clone() }) }
         _ => {}
     }
@@ -727,6 +857,8 @@ priv fn Session.settings_key(mut s: Session, key: ui.KeyIn, mods: ui.Mods, t: f6
 priv fn Session.leave_settings(mut s: Session, t: f64) {
     s.state.settings.closed_at = .Some(t)
     s.sort_out(.Keyboard { is_active: false })
+    // Only now: on the way to another choice, the arrows may pass over "Not kept".
+    s.sort_out(.Prune)
 }
 
 priv fn Session.settings_click(mut s: Session, x: f32, y: f32, z: yada.contracts.SettingsZones, t: f64) {
@@ -738,9 +870,14 @@ priv fn Session.settings_click(mut s: Session, x: f32, y: f32, z: yada.contracts
     }
     // Another app may have taken the keyboard since.
     s.sort_out(.Keyboard { is_active: true })
+    for i in 0..z.buttons.len() { for k in 0..z.buttons[i].len() { if z.buttons[i][k].holds(x, y) && s.state.settings.focus == i && s.state.settings.lines[i].fold.open {
+        s.press(k, t)
+        return
+    } } }
     for i in 0..z.lines.len() {
         if !z.lines[i].holds(x, y) { continue }
         s.focus_on(i, t)
+        if s.state.settings.lines[i].folds() { if s.state.settings.lines[i].fold.open { s.fold_back() } else { s.unfold() } }
         // A second click on the shortcut gives up.
         if i == SHORTCUT { if s.state.settings.capturing { s.give_up(t) } else { s.type_shortcut(t) } }
         let l = s.state.settings.lines[i].clone()

@@ -97,9 +97,9 @@ static void read_message(YadaClient *c, NSData *raw) {
     NSString *type = [m[@"type"] isKindOfClass:NSString.class] ? m[@"type"] : @"";
     if ([type isEqualToString:@"start"]) {
         int64_t s = duration(m, @"end_silence_ms", SILENCE_MS), a = duration(m, @"wait_ms", WAIT_MS);
-        if (s < 0 || a < 0) send_message(c, error(@"request", @"Durée invalide", YES), NO);
+        if (s < 0 || a < 0) send_message(c, error(@"request", @"Invalid duration", YES), NO);
         else if (m[@"record"] && m[@"record"] != @YES && m[@"record"] != @NO)
-            send_message(c, error(@"request", @"record doit être un booléen", YES), NO);
+            send_message(c, error(@"request", @"record must be a boolean", YES), NO);
         else if (m[@"simulate"] || m[@"simulate_error"]) {
             NSString *text = m[@"simulate"] ?: @"", *fault = m[@"simulate_error"] ?: @"";
             int64_t p = [@[@"", @"busy", @"engine"] indexOfObject:fault];

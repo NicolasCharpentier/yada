@@ -186,7 +186,7 @@ priv fn warm_up(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync
 priv fn play(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Channel<yada.contracts.Reply>, measures: std.sync.Channel<yada.engine.models.Measure>, pcm: Vec<f32>, prefix: str) -> Survey needs { yada.engine.Native, yada.bridge.Thread } {
     yada.engine.Native.mic_simulate(pcm.view_of())
     let r = Survey { start: yada.bridge.Thread.now(), dictation: number() }
-    let _ = cmds.try_send(.Start { dictation: r.dictation, prefix: prefix.clone(), end: yada.contracts.EndRule {} })
+    let _ = cmds.try_send(.Start { dictation: r.dictation, prefix: prefix.clone(), end: yada.contracts.EndRule { words: true } })
     let duration = pcm.len().to_f64() / 16000.0
     follow(evts, mut r, r.start + duration)
     if r.finalized == 0.0 && r.end == 0.0 && r.error.is_empty() { let _ = cmds.try_send(.Stop) }
@@ -273,7 +273,7 @@ priv fn gestures(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.syn
 
 priv fn absent(cmds: std.sync.Channel<yada.contracts.EngineCmd>, evts: std.sync.Channel<yada.contracts.Reply>, measures: std.sync.Channel<yada.engine.models.Measure>) -> bool needs { yada.engine.Native, yada.bridge.Thread } {
     let r = play(cmds, evts, measures, Vec.filled<f32>(16000, 0.0), "Gardé.")
-    let ok = verdict("missing model", r.error == "Modèle final introuvable", "“${r.error}” in ${ms(yada.bridge.Thread.now() - r.start)} ms")
+    let ok = verdict("missing model", r.error == "Final model not found", "“${r.error}” in ${ms(yada.bridge.Thread.now() - r.start)} ms")
     r = Survey { start: yada.bridge.Thread.now(), dictation: number() }
     let _ = cmds.try_send(.Stop)
     follow(evts, mut r, r.start + 2.0)

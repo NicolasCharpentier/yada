@@ -3,6 +3,7 @@
 // opens no settings. Run: src/system/trials/run.sh
 #include "../../../native/caret.m"
 #include "../../../native/insertion.m"
+#include "../../../native/life.m"
 #include "../../../native/menu.m"
 #include "../../../native/permissions.m"
 #include "../../../native/shortcut.m"
@@ -194,7 +195,7 @@ static void trials_paste(void) {
         [gEvts removeAllObjects];
         ys_paste((const uint8_t *)"rien", 4, 15);
         dispatch_semaphore_wait(gReceived, dispatch_time(DISPATCH_TIME_NOW, NSEC_PER_SEC));
-        say("without Accessibility: readable error, clipboard untouched", [gEvts[0][1] intValue] == 0 && [gEvts[0][2] containsString:@"Accessibilité"] && NSPasteboard.generalPasteboard.changeCount == before);
+        say("without Accessibility: readable error, clipboard untouched", [gEvts[0][1] intValue] == 0 && [gEvts[0][2] containsString:@"Accessibility"] && NSPasteboard.generalPasteboard.changeCount == before);
         dispatch_semaphore_wait(gReceived, dispatch_time(DISPATCH_TIME_NOW, 2 * NSEC_PER_SEC));
         say("… then the permissions screen is requested", [gEvts.lastObject isEqual:@[@(YP_MENU), @0, @"permissions"]]);
     }
@@ -355,7 +356,7 @@ static NSString *captured(void) {
     return [o componentsJoinedByString:@" "];
 }
 static void trials_shortcut(void) {
-    say("label: modifiers in the order of the menus", [label(@"cmd+shift+alt+ctrl+k49") isEqualToString:@"⌃⌥⇧⌘Espace"]);
+    say("label: modifiers in the order of the menus", [label(@"cmd+shift+alt+ctrl+k49") isEqualToString:@"⌃⌥⇧⌘Space"]);
     say("label: modifiers alone, function key, nonsense", [label(@"ctrl+alt") isEqualToString:@"⌃⌥"] && [label(@"k80") isEqualToString:@"F19"] && !label(@"cmd+nope").length && !label(@"k999").length);
     // Whatever the layout of this Mac: the key found for a letter is the one marked with it.
     BOOL found = YES;
@@ -386,6 +387,38 @@ static void trials_shortcut(void) {
     withdraw();
 }
 
+// ---- Uninstalling --------------------------------------------------------------------------
+// In a made-up home, for an identifier nobody has: what is Yada's goes, its neighbours stay.
+static void trials_uninstall(void) {
+    NSFileManager *f = NSFileManager.defaultManager;
+    NSString *home = [NSTemporaryDirectory() stringByAppendingPathComponent:[@"yada home " stringByAppendingString:NSUUID.UUID.UUIDString]];
+    NSString *caches = [home stringByAppendingPathComponent:@"shaders"], *ident = @"dev.yada.nobody";
+    NSString *app = [home stringByAppendingPathComponent:@"Applications/Yada's copy.app"];
+    NSArray *neighbours = @[@"Library/Application Support/yada-other/a", @"Library/Logs/other.log", @"Library/Caches/yada/modeles/a", @"Library/Caches/dev.yada.nobody2/a", @"Applications/Other.app/a", @"shaders/other/a"];
+    NSMutableArray *files = [NSMutableArray arrayWithObject:[app stringByAppendingPathComponent:@"Contents/a"]];
+    for (NSString *p in belongings(home, caches, ident)) [files addObject:p.pathExtension.length && ![p.lastPathComponent isEqualToString:ident] ? p : [p stringByAppendingPathComponent:@"sub/a"]];
+    NSUInteger ours = files.count;
+    for (NSString *p in neighbours) [files addObject:[home stringByAppendingPathComponent:p]];
+    for (NSString *p in files) {
+        [f createDirectoryAtPath:p.stringByDeletingLastPathComponent withIntermediateDirectories:YES attributes:nil error:nil];
+        [@"x" writeToFile:p atomically:NO encoding:NSUTF8StringEncoding error:nil];
+    }
+    BOOL refused = !erase(0, home, caches, @"", app) && !erase(0, home, caches, @"com.apple.finder", app) && !erase(0, @"", caches, ident, app) && !erase(0, @"/", caches, ident, app) && !erase(0, home, caches, ident, app.stringByDeletingLastPathComponent) && !ys_uninstall();
+    say("uninstall: refused without a home, an identifier of ours and an app", refused);
+    NSTask *alive = [NSTask launchedTaskWithLaunchPath:@"/bin/sleep" arguments:@[@"1"]];
+    BOOL started = erase(alive.processIdentifier, home, caches, ident, app);
+    usleep(400000);
+    BOOL waits = [f fileExistsAtPath:files[0]] && [f fileExistsAtPath:files[1]];
+    [alive waitUntilExit];
+    for (int i = 0; i < 80 && [f fileExistsAtPath:app]; i++) usleep(100000);
+    say("uninstall: waits for Yada to quit", started && waits);
+    BOOL gone = ![f fileExistsAtPath:app], stay = YES;
+    for (NSUInteger i = 0; i < files.count; i++) if (i < ours) gone &= ![f fileExistsAtPath:files[i]]; else stay &= [f fileExistsAtPath:files[i]];
+    say("uninstall: everything of ours is gone, the app included", gone);
+    say("uninstall: the neighbours stay", stay);
+    [f removeItemAtPath:home error:nil];
+}
+
 int main(int argc, char **argv) {
     @autoreleasepool {
         gEvts = [NSMutableArray array];
@@ -397,6 +430,7 @@ int main(int argc, char **argv) {
         trials_panel();
         trials_permissions();
         trials_shortcut();
+        trials_uninstall();
         images(argc > 1 ? @(argv[1]) : @".");
         printf("%d failure(s)\n", gFailures);
         return gFailures != 0;

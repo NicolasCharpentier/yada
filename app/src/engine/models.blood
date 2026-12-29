@@ -113,11 +113,11 @@ pub fn final(r: yada.engine.settings.Settings, queue: std.sync.Channel<yada.engi
 pub struct Measure { pub audio_s: f64, pub compute_s: f64, pub cancelled: bool }
 
 priv fn work(h: u64, token: u64, t: yada.engine.speculation.Job, r: yada.engine.settings.Settings, measures: std.sync.Channel<Measure>) -> Result<str, str> needs { yada.engine.Native, yada.bridge.Thread } {
-    if h == 0 { return .Err("non chargé") }
-    if yada.engine.Native.cancelled(token) != 0 { return .Err("annulé") }
+    if h == 0 { return .Err("not loaded") }
+    if yada.engine.Native.cancelled(token) != 0 { return .Err("cancelled") }
     let start = yada.bridge.Thread.now()
     let options = r.options(t.draft, yada.engine.Native.owns(h))
-    let res: Result<str, str> = .Err("annulé")
+    let res: Result<str, str> = .Err("cancelled")
     try { res = .Ok(yada.engine.numbers.normalize(yada.engine.transcribe(h, token, t.pcm.view_of(), options)?)) } catch { yada.engine.Failure { .. } => {
         if yada.engine.Native.cancelled(token) == 0 { res = .Err(yada.engine.last_error()) }
     } }

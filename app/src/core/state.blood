@@ -89,7 +89,30 @@ pub struct Line {
     pub icons: bool = false
     /// How much each option is the chosen one, `0..1`, continuous.
     pub marks: Vec<yada.curves.Spring> = []
+    /// What unfolds under the line; without actions, nothing does.
+    pub fold: Fold = Fold {}
 }
+
+/// What a line says once unfolded, and its buttons.
+@derive(Eq, Show)
+pub struct Fold {
+    pub parts: Vec<Part> = []
+    /// From right to left. The first one only folds it back.
+    pub actions: Vec<str> = []
+    pub open: bool = false
+    /// The same, continuous.
+    pub amount: yada.curves.Spring = yada.curves.Spring {}
+    /// The button Enter presses; and the same, continuous.
+    pub pick: u64 = 0
+    pub place: yada.curves.Spring = yada.curves.Spring {}
+}
+
+@derive(Eq, Show)
+pub struct Part { pub name: str, pub value: str = "", pub says: str }
+
+pub fn Line.folding(name: str, value: str, move parts: Vec<Part>, move actions: Vec<str>) -> Line { Line { fold: Fold { parts: move parts, actions: move actions }, ..Line.free(name, value) } }
+
+pub fn Line.folds(l: Line) -> bool { !l.fold.actions.is_empty() }
 
 pub fn Line.free(name: str, value: str) -> Line { Line { name: name.clone(), values: [Message { text: value.clone(), error: false, a: -100.0 }] } }
 
@@ -130,7 +153,11 @@ pub fn Settings.open(move lines: Vec<Line>, t: f64) -> Settings {
     let s = Settings { lines: move lines, opened_at: t }
     s.capture.align(0.0, t)
     s.place.align(0.0, t)
-    for i in 0..s.lines.len() { for k in 0..s.lines[i].marks.len() { s.lines[i].marks[k].t = t } }
+    for i in 0..s.lines.len() {
+        for k in 0..s.lines[i].marks.len() { s.lines[i].marks[k].t = t }
+        s.lines[i].fold.amount.align(0.0, t)
+        s.lines[i].fold.place.align(0.0, t)
+    }
     s
 }
 
@@ -146,6 +173,10 @@ priv fn Settings.advance(mut s: Settings, t: f64) {
     s.place.target = s.focus.to_f32()
     for i in 0..s.lines.len() {
         s.lines[i].values.retain { m => t - (m.end ?? t) < 1.0 }
+        s.lines[i].fold.amount.advance(t, 0.34, 1.0)
+        s.lines[i].fold.amount.target = if s.lines[i].fold.open { 1.0 } else { 0.0 }
+        s.lines[i].fold.place.advance(t, 0.26, 1.0)
+        s.lines[i].fold.place.target = s.lines[i].fold.pick.to_f32()
         for k in 0..s.lines[i].marks.len() {
             // Icons grow and shrink: a little slower.
             s.lines[i].marks[k].advance(t, if s.lines[i].icons { 0.38 } else { 0.28 }, 1.0)
@@ -160,6 +191,7 @@ priv fn Settings.animated(s: Settings, t: f64) -> bool {
     for l in s.lines {
         for m in l.values { if t - m.a < 0.5 { return true } }
         for m in l.marks { if m.animated() { return true } }
+        if l.fold.amount.animated() || l.fold.place.animated() { return true }
     }
     false
 }
@@ -372,7 +404,7 @@ pub fn State.loading_message(e: State) -> bool {
     e.loading_seen && e.words.is_empty() && e.error.is_empty() && (e.phase is .Listening | .Dictation | .Finalizing)
 }
 
-pub const LOADING_MESSAGE: str = "Chargement… tu peux déjà parler"
+pub const LOADING_MESSAGE: str = "Loading… you can already talk"
 
 /// Distinct validation dates, from most recent to oldest (three at most): enough to run a glint at each
 /// validation.

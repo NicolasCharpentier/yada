@@ -9,37 +9,35 @@ pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
     let icon = if m.phase is .Listening | .Dictation { "listening" } else if m.phase is .Finalizing { "processing" } else { "idle" }
     let o: Vec<str> = ["icon\t@\t$icon", "tooltip\t@\tYada — $r"]
     match m.phase {
-        .Idle | .Sending | .Copied | .Cancellation => o.push("toggle\t\tDémarrer la dictée ($r)")
-        .Listening | .Dictation => o.push("toggle\t\tArrêter et éditer ($r)")
-        .Finalizing => o.push("toggle\tg\tFinalisation…")
-        .Editing => o.push("toggle\t\tReprendre la dictée ($r)")
+        .Idle | .Sending | .Copied | .Cancellation => o.push("toggle\t\tStart dictating ($r)")
+        .Listening | .Dictation => o.push("toggle\t\tStop and edit ($r)")
+        .Finalizing => o.push("toggle\tg\tFinishing…")
+        .Editing => o.push("toggle\t\tResume dictating ($r)")
     }
-    if m.phase is .Listening | .Dictation | .Editing { o.push("cancel\t\tAnnuler la dictée") }
+    if m.phase is .Listening | .Dictation | .Editing { o.push("cancel\t\tCancel dictation") }
     o.push("-")
     if !recents.is_empty() {
-        o.push("info\tg\tDernières dictées")
+        o.push("info\tg\tLast dictations")
         for i in 0..recents.len() { o.push("recent:$i\t\t${recents[i]}") }
         o.push("-")
     }
-    if m.download is .Some(d) { o.push("info\tg\tModèles : ${if d.stuck() { "téléchargement en attente" } else { "téléchargement" }}, ${comma(d.done)} sur ${comma(d.total)} Go") } else { match m.models {
-        .Unloaded => o.push("info\tg\tModèles : déchargés (à la demande)")
-        .Loading => o.push("info\tg\tModèles : chargement…")
-        .Ready => o.push("info\tg\tModèles : prêts")
-        .Error => o.push("info\tg\tModèles : erreur${if m.models_detail.is_empty() { "" } else { " (${excerpt(m.models_detail, 64)})" }}")
+    if m.download is .Some(d) { o.push("info\tg\tSpeech models: ${if d.stuck() { "download waiting" } else { "downloading" }}, ${yada.drawing.tenth(d.done)} of ${yada.drawing.tenth(d.total)} GB") } else { match m.models {
+        .Unloaded => o.push("info\tg\tSpeech models: unloaded (until needed)")
+        .Loading => o.push("info\tg\tSpeech models: loading…")
+        .Ready => o.push("info\tg\tSpeech models: ready")
+        .Error => o.push("info\tg\tSpeech models: error${if m.models_detail.is_empty() { "" } else { " (${excerpt(m.models_detail, 64)})" }}")
     } }
     match m.mic {
-        .Granted => o.push("info\tg\tMicro : autorisé")
-        .Refused => o.push("info\tg\tMicro : refusé (Réglages Système)")
-        .NotRequested => o.push("info\tg\tMicro : non demandé")
+        .Granted => o.push("info\tg\tMicrophone: allowed")
+        .Refused => o.push("info\tg\tMicrophone: turned off (System Settings)")
+        .NotRequested => o.push("info\tg\tMicrophone: not asked yet")
     }
-    if m.accessibility { o.push("info\tg\tAccessibilité : autorisée") } else { o.push("accessibility\t\tAccessibilité : requise (cliquer pour autoriser)") }
-    if !m.error.is_empty() { o.push("info\tg\tDernière erreur : ${excerpt(m.error, 64)}") }
+    if m.accessibility { o.push("info\tg\tAccessibility: allowed") } else { o.push("accessibility\t\tAccessibility: needed (click to allow)") }
+    if !m.error.is_empty() { o.push("info\tg\tLast error: ${excerpt(m.error, 64)}") }
     o.push("-")
-    o.push("settings\t${if m.phase is .Idle { "" } else { "g" }}\tRéglages…")
-    o.push("permissions\t\tVérifier les permissions")
+    o.push("settings\t${if m.phase is .Idle { "" } else { "g" }}\tSettings…")
+    o.push("permissions\t\tCheck permissions")
     o.push("-")
-    o.push("quit\t\tQuitter Yada")
+    o.push("quit\t\tQuit Yada")
     std.text.join(o, "\n")
 }
-
-priv fn comma(x: f32) -> str { yada.drawing.tenth(x).replace(".", ",") }

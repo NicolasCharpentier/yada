@@ -24,12 +24,12 @@ const COPIED: f32 = 1.64
 const PASSAGE: f32 = 0.55
 /// The first word is engraved once the face has cooled on the left.
 const FIRST_WORD_DELAY: f32 = 0.45 / OPENING_SPEED
-/// The actions are engraved after editing starts (Annuler, then Insérer 90 ms later).
+/// The actions are engraved after editing starts (Cancel, then Insert 90 ms later).
 const ACTIONS_DELAY: f32 = 0.27
 
 priv fn avenir(size: f32, weight: f32) -> yada.canvas.Typeface { yada.canvas.Typeface { family: "Avenir Next", size: size, weight: weight } }
 
-/// "ANNULER" in label capitals, slightly spaced.
+/// "CANCEL" in label capitals, slightly spaced.
 const SPACING: f32 = 0.87
 
 priv fn label() -> yada.canvas.Typeface { yada.canvas.Typeface { letter_spacing: SPACING, ..avenir(10.5, 600.0) } }
@@ -99,7 +99,7 @@ priv fn gesture(e: yada.state.State) -> Gesture {
         rl = yada.curves.lerp(23.0 - 15.0 * flight + arc * 14.0, 1.1, tip)
         rh = yada.curves.lerp(19.0 - 12.0 * flight - arc * 3.0, c.half_h, tip)
     } else {
-        // No field: a small cold piece bears "Texte copié", then melts on the spot.
+        // No field: a small cold piece bears "Text copied", then melts on the spot.
         font = yada.curves.gentle(1.335, 1.5, te)
         end = yada.curves.gentle(1.41, 1.62, te)
         g.cy = yada.curves.lerp(y, y_resume, resume)
@@ -279,13 +279,13 @@ priv fn field(e: yada.state.State, mut t: yada.canvas.Canvas, x: f32, y: f32, o:
 @derive(Copy)
 priv struct Actions { cancel: yada.canvas.Rect, esc_x: f32, insert: yada.canvas.Rect, entry_x: f32 }
 
-priv fn verb(e: yada.state.State) -> str { if e.target.is_some() { "Insérer" } else { "Copier" } }
+priv fn verb(e: yada.state.State) -> str { if e.target.is_some() { "Insert" } else { "Copy" } }
 
 priv fn actions_place(e: yada.state.State, g: Gesture) -> Actions needs { yada.canvas.Native } {
     let left = g.cx - HALF_W + MARGIN_X
     let right = g.cx + HALF_W - 20.0
     let cy = g.cy + g.dh - MARGIN - 9.0
-    let la = yada.canvas.measure("ANNULER", label()) - SPACING + 6.0
+    let la = yada.canvas.measure("CANCEL", label()) - SPACING + 6.0
     let li = yada.canvas.measure(verb(e), avenir(13.0, 600.0)) + 7.0
     let l = li + yada.canvas.measure("↵", avenir(13.0, 600.0))
     Actions {
@@ -296,14 +296,14 @@ priv fn actions_place(e: yada.state.State, g: Gesture) -> Actions needs { yada.c
     }
 }
 
-/// "ANNULER esc" in label capitals, "Insérer ↵" or "Copier ↵", engraved with the chisel.
+/// "CANCEL esc" in label capitals, "Insert ↵" or "Copy ↵", engraved with the chisel.
 priv fn actions(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas, a: f32) needs { yada.canvas.Native } {
     let z = actions_place(e, g)
     let te = send_time(e)
     // Enter pressed: the label sinks by half a point.
     let press = 0.5 * yada.curves.gentle(0.0, 0.07, te) * (1.0 - yada.curves.gentle(0.07, 0.15, te))
     let b = Chisel { x: z.cancel.x, l: z.cancel.l, r: e.edit_held(ACTIONS_DELAY, ACTIONS_DELAY + 0.30, 0.2) }
-    engrave(mut t, "ANNULER", z.cancel.x, z.cancel.y, label(), 16.0, 0.92, a, e.dark, b)
+    engrave(mut t, "CANCEL", z.cancel.x, z.cancel.y, label(), 16.0, 0.92, a, e.dark, b)
     engrave(mut t, "esc", z.esc_x, z.cancel.y, avenir(10.5, 500.0), 16.0, 0.85, a, e.dark, b)
     tip(mut t, b, z.cancel.y, 16.0, a)
     let c = Chisel { x: z.insert.x, l: z.insert.l, r: e.edit_held(ACTIONS_DELAY + 0.09, ACTIONS_DELAY + 0.39, 0.2) }
@@ -312,13 +312,13 @@ priv fn actions(e: yada.state.State, g: Gesture, mut t: yada.canvas.Canvas, a: f
     tip(mut t, c, z.insert.y, 18.0, a)
 }
 
-/// No field: "Texte copié" is engraved in the small cooled piece.
+/// No field: "Text copied" is engraved in the small cooled piece.
 priv fn copied_text(g: Gesture, mut t: yada.canvas.Canvas, te: f32, night: f32) needs { yada.canvas.Native } {
     let f = avenir(14.0, 600.0)
-    let l = yada.canvas.measure("Texte copié", f)
+    let l = yada.canvas.measure("Text copied", f)
     let b = Chisel { x: yada.words.half(g.cx - l * 0.5), l: l, r: yada.curves.gentle(0.44, 0.70, te) }
     let o = 1.0 - yada.curves.gentle(1.21, 1.35, te)
-    engrave(mut t, "Texte copié", b.x, g.cy - 10.0, f, 19.5, 1.0, o, night, b)
+    engrave(mut t, "Text copied", b.x, g.cy - 10.0, f, 19.5, 1.0, o, night, b)
     tip(mut t, b, g.cy - 10.0, 20.0, o)
 }
 

@@ -1,6 +1,6 @@
 // Escape while loading. The panel does not have the keyboard during dictation (the target app
 // keeps it), so Escape becomes a global shortcut for as long as a load or an error lasts, and no
-// longer. It does the same thing as "Annuler la dictée" in the menu.
+// longer. It does the same thing as "Cancel dictation" in the menu.
 #import <Carbon/Carbon.h>
 #include "bridge.h"
 

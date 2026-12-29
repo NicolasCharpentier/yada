@@ -26,6 +26,10 @@ pub extern service Native {
     fn local_minutes(ts: u64) -> i32 = "ys_local_minutes"
     fn data(mut o: [u8]) -> u64 = "ys_data"
     fn caret(mut o: [f32], mut app: [u8]) -> u64 = "ys_caret"
+    fn login() -> u32 = "ys_login"
+    fn login_set(is_active: u32) = "ys_login_set"
+    fn show(path: [u8]) = "ys_show"
+    fn uninstall() -> u32 = "ys_uninstall"
 }
 
 priv fn permission(n: i32) -> yada.contracts.Permission { if n == 2 { .Granted } else if n == 1 { .Refused } else { .NotRequested } }
@@ -33,6 +37,7 @@ priv fn permission(n: i32) -> yada.contracts.Permission { if n == 2 { .Granted }
 pub layer Real: yada.contracts.System needs { Native, yada.bridge.Panel, yada.bridge.Thread, std.sys.Fs } {
     /// In memory too: if the disk refuses, the menu keeps the session's texts.
     let recents: std.sync.Shared<std.sync.Mutex<Recents>> = recover()
+    let retention: std.sync.Shared<std.sync.Mutex<yada.contracts.Retention>> = std.sync.Shared.new_mutex<yada.contracts.Retention>(.Month)
     fn event() -> Option<yada.contracts.SystemEvt> { next() }
     fn mic() -> yada.contracts.Permission { permission(Native.mic_permission().to_i32()) }
     fn request_mic() { if Native.mic_permission() == 1 { Native.settings(0) } else { Native.mic_request() } }
@@ -46,7 +51,7 @@ pub layer Real: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
     }
     fn copy(text: str) -> bool { Native.copy(text) != 0 }
     fn paste(text: str, delay_ms: u32) { Native.paste(text, delay_ms) }
-    fn hold(d: yada.contracts.Dictation) { store(recents, data(), d, Native.time_of_day()) }
+    fn hold(d: yada.contracts.Dictation) { store(recents, data(), d, Native.time_of_day(), current(retention)) }
     fn last(i: u64) -> Option<str> {
         let l = read(recents)
         if i < l.dictees.len() { .Some(l.dictees[i].texte.clone()) } else { .None }
@@ -56,6 +61,12 @@ pub layer Real: yada.contracts.System needs { Native, yada.bridge.Panel, yada.br
         for d in read(recents).dictees { o.push(caption(d.texte, Native.local_minutes(d.ts))) }
         Native.menu(compose_menu(m, o))
     }
+    fn login() -> yada.contracts.Login { login() }
+    fn set_login(is_active: bool) { Native.login_set(if is_active { 1 } else { 0 }) }
+    fn retain(r: yada.contracts.Retention) { std.sync.Shared.with_mutex<yada.contracts.Retention, ()>(retention, |mut x: yada.contracts.Retention| { x = r }) }
+    fn prune() { prune(recents, data(), Native.time_of_day(), current(retention)) }
+    fn show(path: str) { Native.show(path) }
+    fn uninstall() -> bool { Native.uninstall() != 0 }
     fn shortcut(combination: str) -> str { lay(combination) }
     fn label(combination: str) -> str { label(combination) }
     fn capture(is_active: bool) { yada.bridge.Panel.capture(if is_active { 1 } else { 0 }) }
@@ -65,9 +76,34 @@ priv fn recover() -> std.sync.Shared<std.sync.Mutex<Recents>> needs { Native, st
 
 priv fn read(m: std.sync.Shared<std.sync.Mutex<Recents>>) -> Recents { std.sync.Shared.with_mutex<Recents, Recents>(m, |mut d: Recents| { d.clone() }) }
 
-/// Both files, before any paste attempt. A disk failure only loses the record.
-priv fn store(m: std.sync.Shared<std.sync.Mutex<Recents>>, folder: str, d: yada.contracts.Dictation, ts: u64) needs { yada.bridge.Thread, std.sys.Fs } {
-    if !std.sync.Shared.with_mutex<Recents, bool>(m, |mut l: Recents| { l.add(d.corrected, ts) }) { return }
+priv fn current(m: std.sync.Shared<std.sync.Mutex<yada.contracts.Retention>>) -> yada.contracts.Retention { std.sync.Shared.with_mutex<yada.contracts.Retention, yada.contracts.Retention>(m, |mut x: yada.contracts.Retention| { x }) }
+
+priv fn login() -> yada.contracts.Login needs { Native } {
+    match Native.login() {
+        1 => .On
+        2 => .Pending
+        _ => .Off
+    }
+}
+
+const MONTH_S: u64 = 30 * 86400
+
+/// Deletes what is too old, on disk and in the menu. With `.Never`, the menu keeps this session's texts.
+priv fn prune(m: std.sync.Shared<std.sync.Mutex<Recents>>, folder: str, ts: u64, r: yada.contracts.Retention) needs { yada.bridge.Thread, std.sys.Fs } {
+    try {
+        if r is .Never { forget(folder)? }
+        if r is .Month {
+            let since = if ts > MONTH_S { ts - MONTH_S } else { 0 }
+            if std.sync.Shared.with_mutex<Recents, bool>(m, |mut l: Recents| { l.prune(since) }) { store_recents(folder, read(m))? }
+            prune_history(folder, since)?
+        }
+    } catch { std.sys.IoError { .. } | Malformed { .. } => yada.bridge.log("history: old dictations could not be deleted") }
+}
+
+/// Both files, before any paste attempt. A disk failure only loses the record. With `.Never`, the text only
+/// stays in memory: the menu is the way back if a paste fails.
+priv fn store(m: std.sync.Shared<std.sync.Mutex<Recents>>, folder: str, d: yada.contracts.Dictation, ts: u64, r: yada.contracts.Retention) needs { yada.bridge.Thread, std.sys.Fs } {
+    if !std.sync.Shared.with_mutex<Recents, bool>(m, |mut l: Recents| { l.add(d.corrected, ts) }) || r is .Never { return }
     store_recents(folder, read(m)) catch { std.sys.IoError { .. } => yada.bridge.log("last dictations: could not write") }
     add_history(folder, entry(d, ts)) catch { std.sys.IoError { .. } => yada.bridge.log("history: could not write") }
 }
@@ -81,7 +117,7 @@ priv fn data() -> str needs { Native } {
 
 priv fn lay(combination: str) -> str needs { yada.bridge.Panel } {
     let e = yada.bridge.Panel.shortcut(combination)
-    if e == 0 { "" } else if e == 1 { "Raccourci illisible : $combination" } else { "${label(combination)} est déjà pris" }
+    if e == 0 { "" } else if e == 1 { "Unreadable shortcut: $combination" } else { "${label(combination)} is already taken" }
 }
 
 priv fn inputs() -> yada.contracts.Inputs needs { Native } {

@@ -14,7 +14,7 @@ const PANEL_UP: f32 = 22.0
 const LEAVES: f32 = 0.15
 const TOUCHES: f32 = 0.27
 const SENDING: f32 = 0.36
-/// No field: "Texte copié" shows in a small piece, which then folds back onto the light.
+/// No field: "Text copied" shows in a small piece, which then folds back onto the light.
 const FOLD: f32 = 0.84
 const COPIED: f32 = 1.06
 

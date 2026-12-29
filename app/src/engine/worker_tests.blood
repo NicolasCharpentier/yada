@@ -19,6 +19,7 @@ struct Bench {
 
 priv fn bench(prefix: str) -> Bench {
     let b = Bench { o: Worker.new(yada.engine.segments.Segmentation {}, INACTIVITY_S) }
+    b.o.end.words = true
     b.o.start(prefix, 0.0)
     b.pump()
     b.give(.PreviewLoaded { batch: 1, error: "" })

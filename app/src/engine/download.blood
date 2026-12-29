@@ -2,7 +2,8 @@
 /// what is loaded is what was measured, whatever happens on Hugging Face.
 namespace yada.engine.download
 
-struct Model { name: str, from: str, size: u64, sha: str }
+/// `called`, `does`: for the user.
+struct Model { name: str, from: str, size: u64, sha: str, called: str, does: str }
 
 priv fn catalog() -> Vec<Model> {
     [
@@ -11,19 +12,42 @@ priv fn catalog() -> Vec<Model> {
             from: "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd"
             size: 751094240
             sha: "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c"
+            called: "Nemotron 3.5 Streaming"
+            does: "Shows your words live, while you talk."
         }
         Model {
             name: yada.engine.settings.FINAL.clone()
             from: "handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209"
             size: 2352361856
             sha: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+            called: "Cohere Transcribe 2.0"
+            does: "Rereads each sentence and writes the final text, without the “um”s."
         }
     ]
 }
 
 /// Where the models live. Not in Caches: macOS and cleaning tools empty it.
 /// `modeles` is the on-disk folder name, kept in French.
-pub fn folder() -> str needs { std.sys.Env } { "${home()}/Library/Application Support/yada/modeles" }
+pub const FOLDER: str = "Library/Application Support/yada/modeles"
+
+pub fn folder() -> str needs { std.sys.Env } { "${home()}/$FOLDER" }
+
+/// What each model is for, and its weight.
+pub fn about() -> Vec<yada.state.Part> {
+    let o: Vec<yada.state.Part> = []
+    for m in catalog() { o.push(yada.state.Part { name: m.called.clone(), value: size_text(m.size), says: m.does.clone() }) }
+    o
+}
+
+/// Of all of them.
+pub fn weight() -> str {
+    let n: u64 = 0
+    for m in catalog() { n += m.size }
+    size_text(n)
+}
+
+/// "751 MB", "2.4 GB": as the Finder counts.
+priv fn size_text(n: u64) -> str { if n < 1000000000 { "${(n + 500000) / 1000000} MB" } else { "${yada.drawing.tenth((n.to_f64() / 1000000000.0).to_f32())} GB" } }
 
 priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }
 

@@ -26,6 +26,13 @@ pub fn Recents.add(mut d: Recents, text: str, ts: u64) -> bool {
     true
 }
 
+/// Forgets those from before `since`. True if there were any.
+pub fn Recents.prune(mut d: Recents, since: u64) -> bool {
+    let n = d.dictees.len()
+    d.dictees.retain { x => x.ts >= since }
+    d.dictees.len() < n
+}
+
 /// Missing or unreadable file: empty list.
 pub fn load_recents(folder: str) -> Recents needs { std.sys.Fs } {
     let read = try {

@@ -1,7 +1,7 @@
 # The Yada app
 
 Written in [Blood](https://github.com/anomalyco/blood) **v0.0.23** (pre-alpha). Identifier `dev.yada.app`,
-shortcut Cmd+D by default, data in `~/Library/Application Support/yada/`, log in `~/Library/Logs/yada.log`.
+shortcut Option+Space by default, data in `~/Library/Application Support/yada/`, log in `~/Library/Logs/yada.log`.
 
 - Dictate from another app of this Mac, or simulate a dictation: [OUTLET.md](OUTLET.md).
 - Traps of the language, drawing, performance: [NOTES-BLOOD.md](NOTES-BLOOD.md).
@@ -133,10 +133,22 @@ own coordinates: the theme believes it draws on a small screen.
 
 ## Settings
 
-“Réglages…” in the menu, then ↑ ↓ to move, ← → or Enter to change, ⌫ to put the default shortcut back, Escape
-to close; a click does the same. Four settings for now: the shortcut, the microphone, the theme, and the
-appearance (like macOS, light, dark). Choices take effect at once and are kept in `settings.json`, in the data folder
-(`src/core/preferences.blood`); an empty value means "the default".
+“Settings…” in the menu, then ↑ ↓ to move, ← → or Enter to change, ⌫ to put the default shortcut back, Escape
+to close; a click does the same. The shortcut, the microphone, the theme, the appearance (like macOS, light, dark),
+opening at login, and how long dictations are kept (30 days, forever, not at all). Choices take effect at once and are
+kept in `settings.json`, in the data folder (`src/core/preferences.blood`); an empty value means "the default".
+
+- **Open at login** is not in that file: macOS holds it (`SMAppService`, `native/life.m`), and the user can change
+  it in System Settings.
+- **History**: old dictations are deleted at launch, at each dictation, and when the settings close; not at each
+  arrow, which may pass over "Not kept". Then nothing is written, and the menu keeps the texts of the session.
+- **Speech models** and **Uninstall Yada** unfold (`State.Fold`): explanations, then buttons, the first of which only
+  folds back. Models cannot be chosen, on purpose.
+- **Uninstalling** (`native/life.m`): a small shell helper waits for Yada to quit, then deletes what `belongings`
+  lists, resets the permissions, and deletes the app. Anything new that Yada writes elsewhere goes in that list. It
+  refuses to run outside a `.app`.
+
+End words ("stop", "valide") still exist in the engine, off and undocumented for users: `EndRule.words`.
 
 Closed, the window leaves the way its theme wants (`leave`, for `Cadence.settings_out` seconds): Gallium's drop
 swallows it, Reflet's light burns it away. The keyboard and the clicks go back to the other app at once, and a

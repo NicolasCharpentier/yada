@@ -69,7 +69,7 @@ static NSImage *icon(NSString *state) {
         return YES;
     }];
     im.template = YES;
-    im.accessibilityDescription = listening ? @"Yada, écoute" : processing ? @"Yada, traitement" : @"Yada";
+    im.accessibilityDescription = listening ? @"Yada, listening" : processing ? @"Yada, working" : @"Yada";
     return im;
 }
 

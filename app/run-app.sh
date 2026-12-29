@@ -61,7 +61,7 @@ cat > "$FRESH/Contents/Info.plist" <<'PLIST'
     <key>NSHighResolutionCapable</key>
     <true/>
     <key>NSMicrophoneUsageDescription</key>
-    <string>Yada écoute ta voix en local pour transcrire tes dictées.</string>
+    <string>Yada listens to you to write what you dictate. Audio never leaves this Mac.</string>
 </dict>
 </plist>
 PLIST

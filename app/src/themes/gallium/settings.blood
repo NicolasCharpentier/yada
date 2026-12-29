@@ -1,5 +1,6 @@
 /// The "engraved" settings: the cooled dictation panel, where each setting is a line. The focus is an ingot
-/// of polished metal that slides from line to line; it breathes while it waits for a shortcut. Under
+/// of polished metal that slides from line to line, and down to the buttons of a line that unfolds; it
+/// breathes while it waits for a shortcut. Under
 /// the panel, the icon of the chosen theme ripples with every move.
 namespace yada.themes.gallium.settings
 
@@ -41,7 +42,7 @@ priv fn bold() -> yada.canvas.Typeface { avenir(15.0, 600.0) }
 pub fn option() -> yada.canvas.Typeface { avenir(13.5, 600.0) }
 priv fn small() -> yada.canvas.Typeface { avenir(12.0, 600.0) }
 
-const CLOSE: str = "Fermer"
+const CLOSE: str = "Close"
 const ESC: str = "esc"
 /// Room for an icon between its arrows, and its size.
 const ICON_W: f32 = 34.0
@@ -61,13 +62,48 @@ priv fn fitted(s: str) -> str needs { yada.canvas.Native } {
 /// Of what a line with options shows.
 priv fn value_width(l: yada.state.Line) -> f32 needs { yada.canvas.Native } { if l.icons { ICON_W } else { std.f32.round(yada.canvas.measure(fitted(l.options[l.chosen]), option())) } }
 
+/// What unfolds: each part is a name and its explanation, then come the buttons.
+const PART: f32 = 20.0
+const PART_GAP: f32 = 9.0
+const SAYS_LH: f32 = 16.0
+const BUTTONS: f32 = 46.0
+
+priv fn says_height(p: yada.state.Part) -> f32 needs { yada.canvas.Native } { yada.canvas.cut_text(p.says, yada.themes.gallium.permissions.help(), 2.0 * (HALF_W - PAD)).len().to_f32() * SAYS_LH }
+
+priv fn fold_height(l: yada.state.Line) -> f32 needs { yada.canvas.Native } {
+    let h = BUTTONS
+    for p in l.fold.parts { h += PART + says_height(p) + PART_GAP }
+    h
+}
+
+/// The buttons of the line whose top is at `y`, there or not.
+priv fn buttons(l: yada.state.Line, right: f32, y: f32) -> Vec<yada.canvas.Rect> needs { yada.canvas.Native } {
+    let o: Vec<yada.canvas.Rect> = []
+    let x = right
+    for a in l.fold.actions {
+        let b = yada.themes.gallium.permissions.button(a, x, y + LINE + fold_height(l) - BUTTONS + 4.0)
+        x = b.x - 8.0
+        o.push(b)
+    }
+    o
+}
+
 pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.canvas.Native } {
     let h = HEAD + LINE * e.settings.lines.len().to_f32() + FOOT
-    let c = yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max((e.h - h - BELOW) * 0.45, 12.0)), l: 2.0 * HALF_W, h: h }
+    // The top stays in place while a line unfolds, so there must be room for the longest.
+    let longest: f32 = 0.0
+    let unfolded: f32 = 0.0
+    for l in e.settings.lines { if l.folds() {
+        longest = std.f32.max(longest, fold_height(l))
+        unfolded += fold_height(l) * l.fold.amount.x
+    } }
+    let top = std.f32.min((e.h - h - BELOW) * 0.45, e.h - h - longest - BELOW - 12.0)
+    let c = yada.canvas.Rect { x: std.f32.round(e.l * 0.5) - HALF_W, y: std.f32.round(std.f32.max(top, 12.0)), l: 2.0 * HALF_W, h: h + unfolded }
     let lc = yada.canvas.measure(CLOSE, small()) + yada.canvas.measure(ESC, avenir(11.0, 500.0)) + 6.0
     let z = yada.contracts.SettingsZones { card: c, close: yada.canvas.Rect { x: c.x + c.l - PAD - lc - 10.0, y: c.y + 19.0, l: lc + 20.0, h: 28.0 } }
+    let y = c.y + HEAD
     for i in 0..e.settings.lines.len() {
-        let r = yada.canvas.Rect { x: c.x + EDGE, y: c.y + HEAD + i.to_f32() * LINE, l: c.l - 2.0 * EDGE, h: LINE }
+        let r = yada.canvas.Rect { x: c.x + EDGE, y: y, l: c.l - 2.0 * EDGE, h: LINE }
         let o: Vec<yada.canvas.Rect> = []
         if !e.settings.lines[i].options.is_empty() {
             // The left arrow goes back; the name and the right arrow go forward.
@@ -76,6 +112,9 @@ pub fn zones(e: yada.state.State) -> yada.contracts.SettingsZones needs { yada.c
             o.push(yada.canvas.Rect { x: x - l - 2.0 * ARROW, y: r.y + 7.0, l: ARROW, h: LINE - 14.0 })
             o.push(yada.canvas.Rect { x: x - l - ARROW, y: r.y + 7.0, l: l + ARROW, h: LINE - 14.0 })
         }
+        let s = e.settings.lines[i]
+        z.buttons.push(if s.fold.open { buttons(s, c.x + c.l - PAD + 4.0, y) } else { [] })
+        y += LINE + if s.folds() { fold_height(s) * s.fold.amount.x } else { 0.0 }
         z.lines.push(r)
         z.options.push(move o)
     }
@@ -115,7 +154,51 @@ priv fn line(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line,
         return
     }
     let right = r.x + r.l - PAD + EDGE
+    if l.folds() {
+        // A cross that loses its upright.
+        let open = yada.curves.sat(l.fold.amount.x)
+        engrave(mut t, "+", right - 9.0, y - 1.0, bold(), 22.0, 1.0, o * 0.8 * (1.0 - open), ink)
+        engrave(mut t, "–", right - 9.0, y - 1.0, bold(), 22.0, 1.0, o * 0.8 * open, ink)
+        for m in l.values { engrave(mut t, m.text, yada.words.half(right - 20.0 - yada.canvas.measure(m.text, option())), r.y + (LINE - 20.0) * 0.5, option(), 20.0, std.f32.max(value, 0.7), o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
+        return
+    }
     for m in l.values { engrave(mut t, m.text, yada.words.half(right - yada.canvas.measure(m.text, bold())), y, bold(), 22.0, value, o * m.presence(e.t, 0.0, FADE, 2.0 * FADE), ink) }
+}
+
+/// Between two places of a list, `k` from the first.
+priv fn between(v: Vec<yada.canvas.Rect>, k: f32) -> yada.canvas.Rect {
+    let i = std.num.min(std.f32.floor(std.f32.max(k, 0.0)).to_u64(), if v.len() > 1 { v.len() - 2 } else { 0 })
+    let s = k - i.to_f32()
+    let (a, b) = (v[i], v[std.num.min(i + 1, v.len() - 1)])
+    mix(a, b, s)
+}
+
+priv fn mix(a: yada.canvas.Rect, b: yada.canvas.Rect, s: f32) -> yada.canvas.Rect {
+    yada.canvas.Rect { x: yada.curves.lerp(a.x, b.x, s), y: yada.curves.lerp(a.y, b.y, s), l: yada.curves.lerp(a.l, b.l, s), h: yada.curves.lerp(a.h, b.h, s) }
+}
+
+/// What the line `l` hides, under its own row `r`.
+priv fn unfold(e: yada.state.State, mut t: yada.canvas.Canvas, l: yada.state.Line, r: yada.canvas.Rect, c: yada.canvas.Rect) needs { yada.canvas.Native } {
+    let k = l.fold.amount.x
+    let o = yada.curves.gentle(0.35, 1.0, k)
+    if o <= 0.0 { return }
+    let n = e.dark
+    let x = c.x + PAD
+    let y = r.y + LINE
+    // The next lines uncover it.
+    t.clip(yada.canvas.Rect { x: c.x, y: y, l: c.l, h: fold_height(l) * k })
+    for p in l.fold.parts {
+        engrave(mut t, p.name, x, y, option(), 20.0, 0.8, o, n)
+        if !p.value.is_empty() { engrave(mut t, p.value, yada.words.half(c.x + c.l - PAD - yada.canvas.measure(p.value, small())), y, small(), 20.0, 0.7, 0.8 * o, n) }
+        yada.themes.gallium.permissions.paragraph(mut t, p.says, x, y + PART, yada.themes.gallium.permissions.help(), SAYS_LH, 2.0 * (HALF_W - PAD), 9, 0.7, 0.85 * o, n)
+        y += PART + says_height(p) + PART_GAP
+    }
+    let b = buttons(l, c.x + c.l - PAD + 4.0, r.y)
+    for i in 0..b.len() {
+        pill(mut t, b[i], n, o * (0.09 + 0.07 * hover(e, b[i])))
+        yada.themes.gallium.permissions.word(e, mut t, l.fold.actions[i], b[i], yada.curves.sat(1.0 - std.f32.abs(l.fold.place.x - i.to_f32()) * 1.4) * yada.curves.gentle(0.6, 1.0, k), o)
+    }
+    t.without_clip()
 }
 
 pub fn draw(e: yada.state.State, th: yada.themes.Theme, mut t: yada.canvas.Canvas) needs { yada.canvas.Native } {
@@ -134,23 +217,32 @@ pub fn draw(e: yada.state.State, th: yada.themes.Theme, mut t: yada.canvas.Canva
     let red: f32 = 0.0
     for l in s.lines { if l.icons { for k in 0..l.options.len() { if yada.themes.from_id(l.options[k]) is .Some(th) { red += th.glow() * yada.curves.sat(l.marks[k].x) } } } }
     body(mut t, c.x + HALF_W, c.y + c.h * 0.5, HALF_W, c.h * 0.5, 1.0, 0.0, n, 1.0, red)
-    engrave(mut t, "Réglages", g, c.y + 21.0, avenir(17.0, 600.0), 24.0, 1.0, 1.0, n)
+    engrave(mut t, "Settings", g, c.y + 21.0, avenir(17.0, 600.0), 24.0, 1.0, 1.0, n)
     let hc = hover(e, z.close)
     pill(mut t, z.close, n, 0.10 * hc)
     engrave(mut t, CLOSE, z.close.x + 10.0, z.close.y + 4.0, small(), 20.0, 1.0, 0.75 + 0.25 * hc, n)
     engrave(mut t, ESC, z.close.x + 16.0 + yada.canvas.measure(CLOSE, small()), z.close.y + 4.0, avenir(11.0, 500.0), 20.0, 0.5, 0.65, n)
 
+    // The ingot goes down to the buttons when a line unfolds: it is where Enter acts.
+    let down: f32 = 0.0
     if !z.lines.is_empty() {
         // The reflections of the ingot sway while it waits.
         let sway = s.capture.x * std.f32.sin((e.t - s.opened_at).to_f32() * 1.9) * 0.9
-        let ingot = yada.canvas.Rect { y: z.lines[0].y + s.place.x * LINE, ..z.lines[0] }
-        t.layer("gallium.lingot", ingot.margin(14.0), [14.0, 12.0, n, s.place.x + sway])
+        let ingot = between(z.lines, s.place.x)
+        for i in 0..s.lines.len() {
+            let f = s.lines[i].fold
+            if f.amount.x <= 0.0 { continue }
+            ingot = mix(ingot, between(buttons(s.lines[i], c.x + c.l - PAD + 4.0, z.lines[i].y), f.place.x), yada.curves.sat(f.amount.x))
+            down = std.f32.max(down, yada.curves.sat(f.amount.x))
+        }
+        t.layer("gallium.lingot", ingot.margin(14.0), [14.0, 12.0 - 2.0 * down, n, s.place.x + sway])
     }
     for i in 0..s.lines.len() {
         // Off the ingot, the panel's ink; on it, the inverse ink.
-        let k = yada.curves.sat(1.0 - std.f32.abs(s.place.x - i.to_f32()) * 1.4)
+        let k = yada.curves.sat(1.0 - std.f32.abs(s.place.x - i.to_f32()) * 1.4) * yada.curves.sat(1.0 - 2.5 * down)
         line(e, mut t, s.lines[i], z.lines[i], z.options[i], n, 1.0 - k, 0.35)
         line(e, mut t, s.lines[i], z.lines[i], z.options[i], 1.0 - n, k, 1.0)
+        unfold(e, mut t, s.lines[i], z.lines[i], c)
     }
     // Still when nothing moves: its time is that of the gestures.
     let ripple = 1.3 * s.place.x + 0.8 * s.capture.x * std.f32.sin((e.t - s.opened_at).to_f32() * 1.9)

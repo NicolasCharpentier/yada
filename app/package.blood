@@ -10,12 +10,12 @@ Package {
         // yt_ canvas, yp_ bridge, ys_ system, ym_ engine, yr_ outlet
         symbols: ["yt_*", "yp_*", "ys_*", "ym_*", "yr_*"]
         macos: Link {
-            c_sources: ["native/canvas.m", "native/smoothness.m", "native/cadence.m", "native/bridge.m", "native/shortcut.m", "native/menu.m", "native/permissions.m", "native/insertion.m", "native/caret.m", "native/mic.m", "native/engine.c", "native/models.m", "native/escape.m", "native/outlet.m", "native/outlet_audio.m", "native/headless.m"]
+            c_sources: ["native/canvas.m", "native/smoothness.m", "native/cadence.m", "native/bridge.m", "native/shortcut.m", "native/menu.m", "native/permissions.m", "native/insertion.m", "native/caret.m", "native/mic.m", "native/engine.c", "native/models.m", "native/escape.m", "native/outlet.m", "native/outlet_audio.m", "native/headless.m", "native/life.m"]
             c_flags: ["-std=gnu23", "-fobjc-arc", "-O2"]
             include_dirs: ["build/engine/include"]
             lib_dirs: ["build/engine/lib"]
             libs: ["transcribe", "ggml", "ggml-cpu", "ggml-metal", "ggml-base", "c++"]
-            frameworks: ["AppKit", "CoreText", "Metal", "MetalKit", "QuartzCore", "Carbon", "AVFoundation", "AudioToolbox", "CoreAudio", "Accelerate", "Foundation", "ApplicationServices", "Network"]
+            frameworks: ["AppKit", "CoreText", "Metal", "MetalKit", "QuartzCore", "Carbon", "AVFoundation", "AudioToolbox", "CoreAudio", "Accelerate", "Foundation", "ApplicationServices", "Network", "ServiceManagement"]
         }
     }
 }

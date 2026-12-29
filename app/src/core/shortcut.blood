@@ -2,9 +2,9 @@
 /// may not.
 namespace yada.shortcut
 
-/// Its key is looked up in the current keyboard layout.
-pub const FALLBACK: str = "cmd+d"
-pub const FALLBACK_LABEL: str = "⌘D"
+/// The space bar, the same in every keyboard layout.
+pub const FALLBACK: str = "alt+k49"
+pub const FALLBACK_LABEL: str = "⌥Space"
 
 const ESCAPE: str = "k53"
 /// Function keys work alone: F1 to F20.
@@ -20,7 +20,7 @@ pub fn problem(combination: str, label: str) -> str {
     let parts = combination.split("+")
     let key = parts[parts.len() - 1].clone()
     let strong = parts.contains("cmd") || parts.contains("ctrl") || parts.contains("alt")
-    if !strong && !FUNCTIONS.contains(" $key ") { return "Ajoute ⌘, ⌃ ou ⌥" }
-    if combination == "cmd+k9" || EVERYWHERE.contains(" $label ") { return "$label sert déjà partout" }
+    if !strong && !FUNCTIONS.contains(" $key ") { return "Add ⌘, ⌃ or ⌥" }
+    if combination == "cmd+k9" || EVERYWHERE.contains(" $label ") { return "$label is used everywhere" }
     ""
 }

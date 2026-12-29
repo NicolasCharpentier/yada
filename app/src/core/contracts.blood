@@ -43,11 +43,11 @@ pub struct Target { pub x: f32, pub y: f32, pub half_h: f32 = 9.0 }
 
 // ---- Engine --------------------------------------------------------------------------------
 
-/// What ends a dictation without `Stop`. By default: the end words only.
+/// What ends a dictation without `Stop`. By default: nothing.
 @derive(Copy, Eq, Show)
 pub struct EndRule {
-    /// "stop" and "valide" end it.
-    pub words: bool = true
+    /// "stop" and "valide" end it. Off, and offered nowhere: only the trials turn it on.
+    pub words: bool = false
     /// Silence after some words that ends it; 0: never.
     pub silence_s: f64 = 0.0
     /// How long to wait for a first word; 0: no limit.
@@ -55,8 +55,8 @@ pub struct EndRule {
 }
 
 /// The engine's errors when the microphone gives nothing.
-pub const MIC_FORBIDDEN: str = "Micro non autorisé"
-pub const MIC_LOST: str = "Micro indisponible"
+pub const MIC_FORBIDDEN: str = "Microphone not allowed"
+pub const MIC_LOST: str = "Microphone unavailable"
 
 /// Orders to the engine.
 @derive(Eq, Show)
@@ -193,6 +193,17 @@ pub service System {
     fn menu(m: MenuState)
     /// Sets the global shortcut. Returns a readable error, or "" if all is well.
     fn shortcut(combination: str) -> str
+    /// Is Yada opened at login? And ask for it, or not any more.
+    fn login() -> Login
+    fn set_login(is_active: bool)
+    /// How long dictations are kept from now on. What is too old goes away at `prune`, not before.
+    fn retain(r: Retention)
+    fn prune()
+    /// Shows a file or a folder in the Finder.
+    fn show(path: str)
+    /// Deletes everything Yada has ever written, then the app, once this process has quit. False: not an
+    /// installed app, nothing is touched.
+    fn uninstall() -> bool
     /// How the user reads a combination: "⌘D".
     fn label(combination: str) -> str
     /// Reads combinations on the panel's keyboard, answered by `Captured`. The shortcut is withdrawn: call
@@ -245,13 +256,15 @@ pub struct Zones {
     pub validate: yada.canvas.Rect = yada.canvas.Rect {}
 }
 
-/// Settings window. `options`: for each line, two places, previous and next; none for a free value.
+/// Settings window. `options`: for each line, two places, previous and next; none for the others.
 @derive(Eq, Show)
 pub struct SettingsZones {
     pub card: yada.canvas.Rect = yada.canvas.Rect {}
     pub close: yada.canvas.Rect = yada.canvas.Rect {}
     pub lines: Vec<yada.canvas.Rect> = []
     pub options: Vec<Vec<yada.canvas.Rect>> = []
+    /// For each line, the buttons of its fold (`Fold.actions`); none while it is closed.
+    pub buttons: Vec<Vec<yada.canvas.Rect>> = []
 }
 
 /// A microphone: its permanent identifier, and its name.
@@ -261,6 +274,14 @@ pub struct Input { pub id: str = "", pub name: str = "" }
 /// Those plugged in, and the name of the one macOS uses.
 @derive(Eq, Show)
 pub struct Inputs { pub automatic: str = "", pub all: Vec<Input> = [] }
+
+/// `Pending`: asked for, but macOS wants the user to allow it in System Settings.
+@derive(Copy, Eq, Show)
+pub enum Login { Off, On, Pending }
+
+/// How long dictations stay on this Mac.
+@derive(Copy, Eq, Show)
+pub enum Retention { Month, Forever, Never }
 
 /// Light or dark: like macOS, or always the same.
 @derive(Copy, Eq, Show)
