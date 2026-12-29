@@ -19,6 +19,8 @@ pub struct Permissions {
     pub download_at: f64 = 0.0
     /// Its share, continuous.
     pub gauge: yada.curves.Spring = yada.curves.Spring {}
+    /// The models are missing and not on their way, continuous.
+    pub alarm: yada.curves.Spring = yada.curves.Spring {}
     /// Keyboard choice, among `Permissions.actions`.
     pub choice: yada.contracts.PermissionAction = .Mic
     /// The same, continuous, in ranks of `PermissionAction`.
@@ -218,6 +220,9 @@ pub fn grant(granted: bool, a: Option<f64>, t: f64, from: f32, end: f32) -> f32 
 
 /// Accessibility is not needed to dictate: without it, the text is copied.
 pub fn Permissions.can_try(p: Permissions) -> bool { p.models && p.mic == yada.contracts.Permission.Granted }
+
+/// The models are missing and not on their way.
+pub fn Permissions.stuck(p: Permissions) -> bool { !p.models && (if p.download is .Some(d) { d.stuck() } else { true }) }
 
 /// Progress `0..1` of `can_try`.
 pub fn Permissions.ready(p: Permissions, t: f64) -> f32 { std.f32.min(grant(p.mic is .Granted, p.mic_at, t, 0.0, 0.36), grant(p.models, p.models_at, t, 0.0, 0.36)) }
@@ -835,7 +840,9 @@ priv fn Permissions.advance(mut p: Permissions, t: f64) {
     p.place.advance(t, 0.3, 0.9)
     p.place.target = rank(p.choice)
     p.gauge.advance(t, 0.6, 1.0)
-    p.gauge.target = if p.models { 1.0 } else if p.download is .Some(d) { yada.curves.sat(d.done / std.f32.max(d.total, 0.001)) } else { 0.0 }
+    p.gauge.target = if p.models { 1.0 } else if p.download is .Some(d) { d.share() } else { 0.0 }
+    p.alarm.advance(t, 0.6, 1.0)
+    p.alarm.target = if p.stuck() { 1.0 } else { 0.0 }
     p.aside.advance(t, 0.5, 1.0)
     p.aside.target = if p.waiting.is_some() { 1.0 } else { 0.0 }
     p.titles.retain { m => t - (m.end ?? t) < 1.0 }
@@ -853,7 +860,7 @@ priv fn fresh(v: Vec<Message>, t: f64) -> bool {
 }
 
 priv fn Permissions.animated(p: Permissions, t: f64) -> bool {
-    if t - p.opened_at < 0.5 || p.closed_at.is_some() || p.place.animated() || p.aside.animated() || p.gauge.animated() { return true }
+    if t - p.opened_at < 0.5 || p.closed_at.is_some() || p.place.animated() || p.aside.animated() || p.gauge.animated() || p.alarm.animated() { return true }
     for a in [p.mic_at, p.accessibility_at, p.models_at] { if a is .Some(d) { if t - d < 0.6 { return true } } }
     fresh(p.titles, t) || fresh(p.subtitles, t) || fresh(p.hints, t) || fresh(p.mic_says, t) || fresh(p.accessibility_says, t) || fresh(p.models_say, t) || fresh(p.typed, t)
 }

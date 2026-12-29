@@ -141,6 +141,8 @@ pub struct MenuState {
     pub shortcut: str = ""
     pub models: ModelsState = .Unloaded
     pub models_detail: str = ""
+    /// The models are on their way to this Mac.
+    pub download: Option<Download> = .None
     pub mic: Permission = .NotRequested
     pub accessibility: bool = false
     pub error: str = ""
@@ -266,10 +268,20 @@ pub enum Appearance { System, Light, Dark }
 @derive(Copy, Eq, Show)
 pub enum PermissionAction { Mic, Accessibility, Settings, Close }
 
-/// The models on their way to this Mac, in GB. `minutes`: about how long it still takes. `checking`: all is
-/// here, the files are being verified.
+/// `Checking`: all is here, the files are being verified. `Offline`, `LowData` and `Full` (no room on the disk)
+/// end by themselves; `Broken` does not.
 @derive(Copy, Eq, Show)
-pub struct Download { pub done: f32, pub total: f32, pub minutes: u32 = 0, pub checking: bool = false }
+pub enum DownloadStage { Running, Checking, Offline, LowData, Full, Broken }
+
+/// The models on their way to this Mac, in GB. `minutes`: about how long it still takes, 0 if unknown.
+/// `lacking`: what to free on the disk.
+@derive(Copy, Eq, Show)
+pub struct Download { pub done: f32, pub total: f32, pub minutes: u32 = 0, pub stage: DownloadStage = .Running, pub lacking: f32 = 0.0 }
+
+pub fn Download.share(d: Download) -> f32 { yada.curves.sat(d.done / std.f32.max(d.total, 0.001)) }
+
+/// Something is in the way.
+pub fn Download.stuck(d: Download) -> bool { !(d.stage is .Running | .Checking) }
 
 @derive(Copy, Eq, Show)
 pub struct PermissionsZones {

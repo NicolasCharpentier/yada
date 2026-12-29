@@ -23,6 +23,10 @@ pub shareable extern service Native {
     fn wav(file_path: [u8], mut o: [f32]) -> u64 = "ym_wav"
     fn env(name: [u8], mut o: [u8]) -> u64 = "ym_env"
     fn exists(file_path: [u8]) -> u32 = "ym_exists"
+    /// Downloads the missing models in the background, see `yada.engine.download`.
+    fn models_fetch(spec: [u8]) = "ym_models_fetch"
+    fn models_adopt(from: [u8], to: [u8], size: u64) -> u32 = "ym_models_adopt"
+    fn models_state(mut o: [f64]) -> u32 = "ym_models_state"
     /// 0: started; -1: permission missing (nothing is requested); otherwise an OSStatus.
     fn mic_start(dictation: u64) -> i32 = "ym_mic_start"
     /// Number of the current capture.

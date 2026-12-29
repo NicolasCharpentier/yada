@@ -141,7 +141,7 @@ pub fn draw(e: yada.state.State, mut t: yada.canvas.Canvas) needs { yada.canvas.
     rule(mut t, c, y + ROW, n)
     row(mut t, c, y + ROW, yada.drawing.PERM_AX, p.accessibility_says, e.t, width - INDENT - 78.0, ax, 0.0, n)
     rule(mut t, c, y + ROW + TALL, n)
-    row(mut t, c, y + ROW + TALL, yada.drawing.PERM_MODELS, p.models_say, e.t, width - INDENT, models, if p.download.is_some() { 1.0 - yada.curves.gentle(0.0, FADE, (e.t - p.download_at).to_f32()) } else if p.models { 0.0 } else { 1.0 }, n)
+    row(mut t, c, y + ROW + TALL, yada.drawing.PERM_MODELS, p.models_say, e.t, width - INDENT, models, yada.curves.sat(p.alarm.x), n)
     if p.download.is_some() {
         // The gauge fills under the line, then gives way to the tick.
         let o = yada.curves.gentle(0.0, FADE, (e.t - p.download_at).to_f32()) * (1.0 - models)

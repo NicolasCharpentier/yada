@@ -11,6 +11,7 @@ tail -f ~/Library/Logs/yada.log     # terminal 2; no dictated text is written th
 | | Do | You should see |
 |---|---|---|
 | 1 | Launch the app | The setup page; an icon in the menu bar |
+| 1b | Without the models (quit, move `~/Library/Application Support/yada/modeles` aside, and any copy in `~/Library/Caches/yada/modeles`, relaunch) | The download starts by itself. Wi-Fi off: the page says so; on: it goes on. Quit and relaunch: it resumes. "Later" closes the page, the menu still shows the progress |
 | 2 | Enter on "Allow", accept the microphone | Its ring turns into a green tick, and the metal button slides to Accessibility |
 | 3 | Enter, enable Yada in System Settings | The page steps aside, then a tick within a second, without relaunching. It says "Yada is ready" and stays open |
 | 3b | Still on the page: Cmd+D, a sentence, Cmd+D, Enter | The drop flies into the field of the page, and your sentence is there. Nothing reaches the other apps nor "Dernières dictées". Escape closes the page |

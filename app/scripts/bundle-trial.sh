@@ -24,7 +24,7 @@ cd "$APP_DIR"
 ID=dev.yada.trial
 APP="$APP_DIR/build/bundle-trial/Yada Trial.app"
 WAV="$(cd "$(dirname "${WAV:-tests/audio/two-sentences-stop.wav}")" && pwd)/$(basename "${WAV:-two-sentences-stop.wav}")"
-MODELS="$HOME/Library/Caches/yada/modeles"
+MODELS="$HOME/Library/Application Support/yada/modeles"
 SHADERS="$(getconf DARWIN_USER_CACHE_DIR)$ID"
 [ $# -gt 0 ] || set -- startup warm cold cancel
 

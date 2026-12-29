@@ -186,6 +186,9 @@ test "menu: last dictations, permissions and error" {
     assert !full.contains("Thème") && !full.contains("-\n-")
     m.accessibility = false
     m.mic = .Refused
+    m.download = .Some(yada.contracts.Download { done: 1.2, total: 3.1 })
+    assert compose_menu(m, []).contains("Modèles : téléchargement, 1,2 sur 3,1 Go")
+    m.download = .None
     m.models = .Error
     m.error = "une\terreur\nsur deux lignes ${std.text.repeat("x", 80)}"
     let s = compose_menu(m, [])

@@ -9,9 +9,8 @@ namespace yada.engine.trial
 const MAX_S: u64 = 300
 
 pub fn transcribe(wav: str, model: str, final: str) -> u8 needs { yada.engine.Native, yada.bridge.Thread, std.sys.Env, std.tasks.Tasks } {
-    // `modeles` is the on-disk folder name, kept in French.
-    let folder = "${std.sys.Env.var("HOME") ?? "."}/Library/Caches/yada/modeles"
-    let r = yada.engine.settings.from_env(folder)
+    let folder = yada.engine.download.folder()
+    let r = yada.engine.download.settings()
     if !model.is_empty() { r.preview = if model.contains("/") { model.clone() } else { "$folder/$model" } }
     if !final.is_empty() { r.final = if final.contains("/") { final.clone() } else { "$folder/$final" } }
     if wav.starts_with("scenarios:") { return scenarios(r, wav.replace("scenarios:", "")) }

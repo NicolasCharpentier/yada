@@ -1,0 +1,93 @@
+/// The model files and their download (`native/models.m`). Pinned: a revision, a size and a SHA-256 each, so
+/// what is loaded is what was measured, whatever happens on Hugging Face.
+namespace yada.engine.download
+
+struct Model { name: str, from: str, size: u64, sha: str }
+
+priv fn catalog() -> Vec<Model> {
+    [
+        Model {
+            name: yada.engine.settings.PREVIEW.clone()
+            from: "handy-computer/nemotron-3.5-asr-streaming-0.6b-gguf/resolve/53ce288f69326b415aeef030cfcb02a08a8096dd"
+            size: 751094240
+            sha: "b94545b313b3223fda7b2857a52681da813935c2127643d1e9ff0c23d988089c"
+        }
+        Model {
+            name: yada.engine.settings.FINAL.clone()
+            from: "handy-computer/cohere-transcribe-2.0-gguf/resolve/c5ee570b152bafdede71a08da15a10526d889209"
+            size: 2352361856
+            sha: "5541edf296d1c2eac72aa299d653ad750dc1161c8986e1a3df560c3f1507d9ca"
+        }
+    ]
+}
+
+/// Where the models live. Not in Caches: macOS and cleaning tools empty it.
+/// `modeles` is the on-disk folder name, kept in French.
+pub fn folder() -> str needs { std.sys.Env } { "${home()}/Library/Application Support/yada/modeles" }
+
+priv fn home() -> str needs { std.sys.Env } { std.sys.Env.var("HOME") ?? "." }
+
+/// The engine's settings, once the models that earlier versions kept in Caches have been taken over.
+pub fn settings() -> yada.engine.settings.Settings needs { yada.engine.Native, std.sys.Env } {
+    let r = yada.engine.settings.from_env(folder())
+    for path in r.files() {
+        if !path.starts_with("${folder()}/") || yada.engine.Native.exists(path) != 0 { continue }
+        let size: u64 = 0
+        for m in catalog() { if path.ends_with("/${m.name}") { size = m.size } }
+        let _ = yada.engine.Native.models_adopt(path.replace(folder(), "${home()}/Library/Caches/yada/modeles"), path, size)
+    }
+    r
+}
+
+/// The order for `ym_models_fetch`. Files that are not in the catalog (a model chosen for a trial) are left out.
+priv fn order(missing: Vec<str>) -> str {
+    let o: Vec<str> = []
+    for path in missing { for m in catalog() { if path.ends_with("/${m.name}") { o.push("$path\thttps://huggingface.co/${m.from}/${m.name}\t${m.size}\t${m.sha}") } } }
+    std.text.join(o, "\n")
+}
+
+/// Starts bringing the missing ones, or lets the download under way go on.
+pub fn start(files: Vec<str>) needs { yada.engine.Native } {
+    let missing: Vec<str> = []
+    for f in files { if yada.engine.Native.exists(f) == 0 { missing.push(f.clone()) } }
+    yada.engine.Native.models_fetch(order(missing))
+}
+
+pub fn state() -> Option<yada.contracts.Download> needs { yada.engine.Native } {
+    let o: Vec<f64> = Vec.filled<f64>(4, 0.0)
+    let stage = yada.engine.Native.models_state(mut o.items.slice_mut(0, 4))
+    read(stage, o)
+}
+
+/// `stage`: mirrors `native/models.m`. `.None`: nothing was asked, or all is here.
+priv fn read(stage: u32, o: Vec<f64>) -> Option<yada.contracts.Download> {
+    let s: yada.contracts.DownloadStage = match stage {
+        1 => .Running
+        2 => .Checking
+        3 => .Offline
+        4 => .LowData
+        5 => .Full
+        6 => .Broken
+        _ => return .None
+    }
+    let gb = 1000000000.0
+    let left = if o[2] > 0.0 { std.f64.ceil((o[1] - o[0]) / o[2] / 60.0) } else { 0.0 }
+    .Some(yada.contracts.Download { stage: s, done: (o[0] / gb).to_f32(), total: (o[1] / gb).to_f32(), minutes: std.f64.min(left, 6000.0).to_u32(), lacking: (o[3] / gb).to_f32() })
+}
+
+/// Without a window: until all is here, or cannot be. False: something is missing.
+pub fn fetch(files: Vec<str>) -> bool needs { yada.engine.Native, yada.bridge.Thread } {
+    start(files)
+    let said = ""
+    let pause = std.sync.Channel.new<u8>(1)
+    while state() is .Some(d) {
+        let line = yada.drawing.progress(d)
+        if line != said { yada.bridge.log("models: $line") }
+        said = line
+        if d.stage is .Broken { break }
+        let _ = pause.recv_timeout(200000000)
+    }
+    std.sync.Channel.release(move pause)
+    for f in files { if yada.engine.Native.exists(f) == 0 { return false } }
+    true
+}

@@ -69,6 +69,8 @@ pub struct Session {
     pub accessibility: bool = false
     /// Both model files are on this Mac.
     pub installed: bool = true
+    /// They are on their way.
+    pub download: Option<yada.contracts.Download> = .None
     pub models: yada.contracts.ModelsState = .Unloaded
     pub models_detail: str = ""
     /// Last error, for the menu.
@@ -451,6 +453,11 @@ pub fn Session.show_permissions(mut s: Session, t: f64) {
     p.choice = p.next()
     p.place.align(yada.state.rank(p.choice), t)
     p.aside.align(0.0, t)
+    if !s.installed { p.download = s.download }
+    // Under way for a while: nothing to fade in.
+    p.download_at = t - 10.0
+    p.gauge.align(if p.download is .Some(d) { d.share() } else { 0.0 }, t)
+    p.alarm.align(if p.stuck() { 1.0 } else { 0.0 }, t)
     s.state.permissions = move p
     s.state.view = .Permissions
     s.state.appeared_at = t
@@ -470,7 +477,7 @@ priv fn Session.tell(mut s: Session, t: f64) {
         .Listening | .Dictation => "Say anything, then press ${s.shortcut} again."
         .Finalizing => "Reading it back…"
         .Editing => "Fix a word if you like, then press Enter."
-        _ => if !(p.mic is .Granted) { "Try it here once the microphone is on." } else if p.download.is_some() && !p.models { "Try it here as soon as the download is done." } else if !p.models { "Try it here once the speech models are on this Mac." } else if p.text().is_empty() && !(s.state.phase is .Sending) { "Try it: press ${s.shortcut} and say something." } else if p.accessibility { "That’s it. ${s.shortcut} works the same in any app." } else { "That’s it. In your apps, the text is copied: paste it with ⌘V." }
+        _ => if !(p.mic is .Granted) { "Try it here once the microphone is on." } else if p.download.is_some() && !p.stuck() && !p.models { "Try it here as soon as the download is done." } else if !p.models { "Try it here once the speech models are on this Mac." } else if p.text().is_empty() && !(s.state.phase is .Sending) { "Try it: press ${s.shortcut} and say something." } else if p.accessibility { "That’s it. ${s.shortcut} works the same in any app." } else { "That’s it. In your apps, the text is copied: paste it with ⌘V." }
     }
     s.state.permissions.tell(title, subtitle, hint, t)
 }
@@ -502,6 +509,7 @@ pub fn Session.permissions(mut s: Session, mic: yada.contracts.Permission, acces
 pub fn Session.set_installed(mut s: Session, installed: bool, t: f64) {
     if s.installed == installed { return }
     s.installed = installed
+    if installed { s.download = .None }
     if !s.state.setup() { return }
     s.state.permissions.models = installed
     s.state.permissions.models_at = if installed { .Some(t) } else { .None }
@@ -510,10 +518,12 @@ pub fn Session.set_installed(mut s: Session, installed: bool, t: f64) {
 
 /// Progress of the download; to be called at every change.
 pub fn Session.set_download(mut s: Session, d: yada.contracts.Download, t: f64) {
-    if !s.state.setup() || s.installed { return }
+    if s.installed || s.download == .Some(d) { return }
+    s.download = .Some(d)
+    if !s.state.setup() { return }
     if s.state.permissions.download.is_none() {
         s.state.permissions.download_at = t
-        s.state.permissions.gauge.align(yada.curves.sat(d.done / std.f32.max(d.total, 0.001)), t)
+        s.state.permissions.gauge.align(d.share(), t)
     }
     s.state.permissions.download = .Some(d)
     s.tell(t)

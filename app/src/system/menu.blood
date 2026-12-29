@@ -21,12 +21,12 @@ pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
         for i in 0..recents.len() { o.push("recent:$i\t\t${recents[i]}") }
         o.push("-")
     }
-    match m.models {
+    if m.download is .Some(d) { o.push("info\tg\tModèles : ${if d.stuck() { "téléchargement en attente" } else { "téléchargement" }}, ${comma(d.done)} sur ${comma(d.total)} Go") } else { match m.models {
         .Unloaded => o.push("info\tg\tModèles : déchargés (à la demande)")
         .Loading => o.push("info\tg\tModèles : chargement…")
         .Ready => o.push("info\tg\tModèles : prêts")
         .Error => o.push("info\tg\tModèles : erreur${if m.models_detail.is_empty() { "" } else { " (${excerpt(m.models_detail, 64)})" }}")
-    }
+    } }
     match m.mic {
         .Granted => o.push("info\tg\tMicro : autorisé")
         .Refused => o.push("info\tg\tMicro : refusé (Réglages Système)")
@@ -41,3 +41,5 @@ pub fn compose_menu(m: yada.contracts.MenuState, recents: [str]) -> str {
     o.push("quit\t\tQuitter Yada")
     std.text.join(o, "\n")
 }
+
+priv fn comma(x: f32) -> str { yada.drawing.tenth(x).replace(".", ",") }
